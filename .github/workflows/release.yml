@@ -1,0 +1,151 @@
+name: Release
+
+# Ein Push auf master erzeugt ein Release mit APK und Windows-Setup, wenn die
+# Nachricht des letzten Commits mit einer Versionsnummer beginnt:
+#   1.9.0    v1.9.0    Version 1.9.0: Neue Figuren
+# Diese Nummer gilt für den Build, auch wenn in pubspec.yaml eine andere steht.
+#
+# Nötige Secrets: ANDROID_KEYSTORE_BASE64 (Datei vibetch-release.jks in Base64)
+# und ANDROID_KEY_PROPERTIES (Inhalt von android/key.properties).
+#
+# Bewusst ohne pull_request: Fremde Beiträge lösen hier nichts aus.
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.50.4"
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - name: Versionsnummer aus der Commit-Nachricht lesen
+        id: read
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          title=${MESSAGE%%$'\n'*}
+          title=${title%$'\r'}
+          pattern='^([Vv]ersion |v)?([0-9]+\.[0-9]+\.[0-9]+)([ :].*)?$'
+          if [[ $title =~ $pattern ]]; then
+            echo "version=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+            echo "Release ${BASH_REMATCH[2]} wird gebaut." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Keine Versionsnummer am Anfang der Nachricht, kein Release." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  android:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Version eintragen
+        run: |
+          sed -i -E "s/^version:.*/version: $VERSION/" pubspec.yaml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - name: Schlüssel zum Signieren anlegen
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          for name in KEYSTORE PROPERTIES; do
+            [ -n "${!name}" ] || { echo "::error::Secret fehlt ($name), siehe Anfang von release.yml"; exit 1; }
+          done
+          printf '%s' "$KEYSTORE" | base64 -di > android/vibetch-release.jks
+          printf '%s\n' "$PROPERTIES" | tr -d '\r' > android/key.properties
+      - run: flutter build apk --release --split-per-abi --target-platform android-arm64
+      - name: Schlüssel entfernen
+        if: always()
+        run: rm -f android/vibetch-release.jks android/key.properties
+      - name: APK benennen
+        run: |
+          mkdir out
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "out/vibetch-$VERSION.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Version eintragen
+        shell: bash
+        run: |
+          sed -i -E "s/^version:.*/version: $VERSION/" pubspec.yaml
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - run: flutter build windows --release
+      - name: Installationsdatei bauen
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          tool\build_installer.ps1 -SourceDir build\windows\x64\runner\Release -OutputDir out -Version $env:VERSION -FileVersion "$env:VERSION.0"
+          Rename-Item out\vibetch-setup.exe "vibetch-setup-$env:VERSION.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [version, android, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Release anlegen
+        run: |
+          # Gleiche Version noch einmal: der neue Stand ersetzt den alten.
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release delete "v$VERSION" --cleanup-tag --yes
+          fi
+          gh release create "v$VERSION" files/* --target "$GITHUB_SHA" --title "Vibetch $VERSION" --generate-notes

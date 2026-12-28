@@ -1,0 +1,62 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Farben der App, bis auf den Akzent dieselben Töne wie in Vibify und Vibess.
+abstract final class Palette {
+  static const background = Color(0xFF0A0F14);
+  static const panel = Color(0xFF0E141B);
+  static const surface = Color(0xFF22272E);
+  static const line = Color(0xFF2D353F);
+  static const text = Color(0xFFF1F5F9);
+  static const muted = Color(0xFF8E99A6);
+
+  /// Blau aus dem Logo.
+  static const accent = Color(0xFF25A7FF);
+  static const red = Color(0xFFFF3B3B);
+}
+
+ThemeData buildTheme() => ThemeData(
+  brightness: Brightness.dark,
+  fontFamily: 'Nunito',
+  scaffoldBackgroundColor: Palette.background,
+  colorScheme: const ColorScheme.dark(
+    primary: Palette.accent,
+    onPrimary: Palette.background,
+    surface: Palette.background,
+    onSurface: Palette.text,
+  ),
+  snackBarTheme: SnackBarThemeData(
+    behavior: SnackBarBehavior.floating,
+    width: 380,
+    backgroundColor: Palette.accent,
+    contentTextStyle: textStyle(15, weight: 700, color: Colors.black),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+  ),
+);
+
+/// Schlanke Regler für Größe und Zoom.
+final sliderTheme = SliderThemeData(
+  trackHeight: 4,
+  thumbShape: const RoundSliderThumbShape(
+    enabledThumbRadius: 8,
+    elevation: 0,
+    pressedElevation: 0,
+  ),
+  overlayShape: SliderComponentShape.noOverlay,
+  activeTrackColor: Palette.accent,
+  inactiveTrackColor: Colors.white24,
+  thumbColor: Colors.white,
+);
+
+/// Nunito ist eine variable Schrift, die Stärke wird deshalb doppelt gesetzt.
+TextStyle textStyle(
+  double size, {
+  int weight = 600,
+  Color color = Palette.text,
+}) => TextStyle(
+  fontSize: size,
+  height: 1.3,
+  color: color,
+  fontWeight: FontWeight.values[weight ~/ 100 - 1],
+  fontVariations: [FontVariation.weight(weight.toDouble())],
+  fontFeatures: const [FontFeature.tabularFigures()],
+);
