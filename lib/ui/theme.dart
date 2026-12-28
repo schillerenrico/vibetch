@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../drawing/stroke.dart';
 
 /// Farben der App, bis auf den Akzent dieselben Töne wie in Vibify und Vibess.
 abstract final class Palette {
@@ -13,6 +16,21 @@ abstract final class Palette {
   static const accent = Color(0xFF25A7FF);
   static const red = Color(0xFFFF3B3B);
 }
+
+const toolIcons = {
+  Tool.marker: Icons.border_color_rounded,
+  Tool.brush: Icons.brush_rounded,
+  Tool.shape: Icons.interests_rounded,
+};
+
+const sizeIcon = Icons.line_weight_rounded;
+
+/// Bedient man die App mit Maus und Tasten statt mit Fingern?
+bool get hasKeyboard => defaultTargetPlatform != TargetPlatform.android;
+
+/// Beschriftung mit Tastenkürzel, wo es Tasten gibt.
+String withKey(String label, String key) =>
+    hasKeyboard ? '$label ${key.startsWith('[') ? key : '($key)'}' : label;
 
 ThemeData buildTheme() => ThemeData(
   brightness: Brightness.dark,

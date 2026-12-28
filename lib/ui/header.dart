@@ -7,11 +7,15 @@ class Header extends StatelessWidget {
   final String version;
   final VoidCallback? onOpen;
   final VoidCallback? onSave;
+
+  /// Am Knopf zum Öffnen, darauf zeigt die Einführung.
+  final Key? openKey;
   const Header({
     super.key,
     required this.version,
     required this.onOpen,
     required this.onSave,
+    this.openKey,
   });
 
   @override
@@ -24,11 +28,22 @@ class Header extends StatelessWidget {
         _title(),
         Positioned(
           left: 6,
-          child: _button(Icons.folder_open_rounded, 'Bild öffnen', onOpen),
+          child: KeyedSubtree(
+            key: openKey,
+            child: _button(
+              Icons.folder_open_rounded,
+              withKey('Bild öffnen', 'Strg+O'),
+              onOpen,
+            ),
+          ),
         ),
         Positioned(
           right: 6,
-          child: _button(Icons.save_rounded, 'Speichern', onSave),
+          child: _button(
+            Icons.save_rounded,
+            withKey('Speichern', 'Strg+S'),
+            onSave,
+          ),
         ),
       ],
     ),

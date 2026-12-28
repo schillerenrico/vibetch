@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -58,7 +59,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: const VibetchApp(version: '1.0.0'),
+        child: const VibetchApp(version: '1.1.0'),
       ),
     );
     await tester.runAsync(
@@ -150,7 +151,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('pipette-button')));
     await tester.pumpAndSettle();
     await choose('Marker');
-    await tester.tap(find.byKey(const ValueKey('tool-button')));
+    await tester.tap(find.byKey(const ValueKey('size-button')));
     await tester.pumpAndSettle();
     final size = await tester.startGesture(
       tester.getCenter(find.byKey(const ValueKey('size'))),
@@ -160,13 +161,23 @@ void main() {
     await save(tester, 'groesse');
     await size.up();
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Pinsel'));
+    await choose('Pinsel');
+    await tester.tap(find.byKey(const ValueKey('size-button')));
     await tester.pumpAndSettle();
     final big = await tester.startGesture(
       tester.getCenter(find.byKey(const ValueKey('size'))),
     );
     await big.up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('zoom-menu')));
+    await tester.pumpAndSettle();
+    await save(tester, 'zoomstufen');
+    await tester.tap(find.byKey(const ValueKey('zoom-menu')));
     await tester.pumpAndSettle();
     final hardness = tester.getRect(find.byKey(const ValueKey('hardness')));
     for (final (i, at) in [0.0, 0.5, 1.0].indexed) {
@@ -196,6 +207,97 @@ void main() {
     await tester.tap(find.byTooltip('Bild öffnen'));
     await tester.pumpAndSettle();
     await save(tester, 'rueckfrage');
+    debugDisableShadows = true;
+  });
+
+  testWidgets('Vibi', (tester) async {
+    debugDisableShadows = false;
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    addTearDown(tester.view.reset);
+    for (final (name, platform, size, ratio) in const [
+      ('pc', TargetPlatform.windows, Size(1280, 860), 1.0),
+      ('schmal', TargetPlatform.windows, Size(480, 700), 1.0),
+      ('handy', TargetPlatform.android, Size(1080, 2220), 3.0),
+      ('quer', TargetPlatform.android, Size(2220, 1080), 3.0),
+    ]) {
+      debugDefaultTargetPlatformOverride = platform;
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = ratio;
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: VibetchApp(
+            key: UniqueKey(),
+            version: '1.1.0',
+            showIntro: true,
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => precacheImage(
+          tester.widget<Image>(find.byType(Image)).image,
+          tester.element(find.byType(Image)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (var i = 1; i <= 3; i++) {
+        await save(tester, 'vibi_${name}_$i');
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+      }
+      expect(find.byKey(const ValueKey('bubble')), findsNothing);
+    }
+    // Größenregler auf kleinen Displays, hochkant und quer.
+    for (final (name, size) in const [
+      ('hoch', Size(1080, 2220)),
+      ('quer', Size(2220, 1080)),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: VibetchApp(key: UniqueKey(), version: '1.1.0'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Um 90° drehen'));
+      await tester.tap(find.byKey(const ValueKey('size-button')));
+      await tester.pumpAndSettle();
+      final drag = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('size'))),
+      );
+      await drag.moveBy(const Offset(0, -20));
+      await tester.pumpAndSettle();
+      await save(tester, 'groesse_$name');
+      await drag.up();
+      await tester.pumpAndSettle();
+    }
+    // Leisten unten mit den breitesten Zahlen, am PC und auf schmalen Handys.
+    for (final (name, size, ratio) in const [
+      ('pc', Size(1280, 860), 1.0),
+      ('411', Size(1233, 2670), 3.0),
+      ('360', Size(1080, 1920), 3.0),
+    ]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = ratio;
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: VibetchApp(key: UniqueKey(), version: '1.1.0'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final view = tester.widget<SketchCanvas>(find.byType(SketchCanvas)).view;
+      view
+        ..zoomTo(4)
+        ..turnRight()
+        ..turnRight();
+      await tester.pumpAndSettle();
+      await save(tester, 'abstand_$name');
+    }
+    debugDefaultTargetPlatformOverride = null;
     debugDisableShadows = true;
   });
 

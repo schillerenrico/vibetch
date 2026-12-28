@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart' show XFile;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +16,7 @@ import 'package:vibetch/main.dart';
 import 'package:vibetch/services/image_files.dart';
 import 'package:vibetch/ui/sketch_canvas.dart';
 import 'package:vibetch/ui/theme.dart';
+import 'package:vibetch/ui/vibi.dart';
 
 /// Öffnet ein rotes Bild und merkt sich, was gespeichert wurde.
 class FakeFiles extends ImageFiles {
@@ -45,12 +47,14 @@ class FakeFiles extends ImageFiles {
 void main() {
   late FakeFiles files;
 
-  Future<void> start(WidgetTester tester) async {
+  Future<void> start(WidgetTester tester, {bool showIntro = false}) async {
     tester.view.physicalSize = const Size(1280, 860);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     files = FakeFiles();
-    await tester.pumpWidget(VibetchApp(version: '0.1.0', files: files));
+    await tester.pumpWidget(
+      VibetchApp(version: '0.1.0', files: files, showIntro: showIntro),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -174,7 +178,14 @@ void main() {
     final size = canvas(tester).size;
     expect(opacity(), 0);
     final slider = find.byKey(const ValueKey('size'));
-    expect(tester.getCenter(slider).dx, lessThan(60));
+    expect(slider, findsNothing);
+    final button = find.byKey(const ValueKey('size-button'));
+    double y(String key) => tester.getCenter(find.byKey(ValueKey(key))).dy;
+    expect(y('size-button'), greaterThan(y('tool-button')));
+    expect(y('size-button'), lessThan(y('pipette-button')));
+    expect(y('color-button'), greaterThan(y('pipette-button')));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
     final gesture = await tester.startGesture(tester.getCenter(slider));
     await gesture.moveBy(const Offset(0, -60));
     await tester.pump();
@@ -199,6 +210,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('tool-button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Marker'));
+    await tester.pumpAndSettle();
+    await tester.tap(button);
     await tester.pumpAndSettle();
     final marker = await tester.startGesture(tester.getCenter(slider));
     await marker.moveBy(const Offset(0, -60));
@@ -301,11 +314,17 @@ void main() {
     await start(tester);
     await tester.tap(find.byKey(const ValueKey('color-button')));
     await tester.pumpAndSettle();
+    final marker = find.byTooltip('Marker');
+    final shade = find.byKey(const ValueKey('shade'));
+    // Nur verschoben bleibt er neben anderen Fenstern offen.
+    await tester.dragFrom(
+      tester.getRect(shade).centerLeft - const Offset(9, 0),
+      const Offset(0, -150),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('tool-button')));
     await tester.pumpAndSettle();
     // Der Marker liegt über dem Farbfeld und ist erreichbar.
-    final marker = find.byTooltip('Marker');
-    final shade = find.byKey(const ValueKey('shade'));
     expect(tester.getRect(shade).contains(tester.getCenter(marker)), isTrue);
     expect(marker.hitTestable(), findsOneWidget);
     // Anfassen holt den Farbwähler nach vorn, ohne ihn zu verschieben.
@@ -320,6 +339,37 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(marker.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('ein anderer Menüpunkt schließt nicht verschobene Fenster', (
+    tester,
+  ) async {
+    await start(tester);
+    final contents = {
+      'tool-button': find.byTooltip('Marker'),
+      'size-button': find.byKey(const ValueKey('size')),
+      'color-button': find.byKey(const ValueKey('shade')),
+    };
+    for (final open in [...contents.keys, ...contents.keys]) {
+      await tester.tap(find.byKey(ValueKey(open)));
+      await tester.pumpAndSettle();
+      for (final MapEntry(key: name, value: content) in contents.entries) {
+        expect(content, name == open ? findsOneWidget : findsNothing);
+      }
+    }
+    // Verschoben bleibt der Farbwähler, das Fenster daneben wechselt.
+    await tester.dragFrom(
+      tester.getRect(contents['color-button']!).centerLeft - const Offset(9, 0),
+      const Offset(-300, 0),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tool-button')));
+    await tester.pumpAndSettle();
+    expect(contents['color-button'], findsOneWidget);
+    expect(contents['size-button'], findsNothing);
+    expect(contents['tool-button'], findsOneWidget);
   });
 
   testWidgets('Pipette zeigt über dem Zeiger die Farbe darunter', (
@@ -603,6 +653,18 @@ void main() {
     expect(canvas(tester).onPick, isNull);
     expect(canvas(tester).tool, Tool.shape);
 
+    // Ebenso jeder andere Menüpunkt.
+    for (final name in ['tool-button', 'size-button']) {
+      await tester.tap(pipette);
+      await tester.pumpAndSettle();
+      expect(canvas(tester).onPick, isNotNull);
+      await tester.tap(find.byKey(ValueKey(name)));
+      await tester.pumpAndSettle();
+      expect(canvas(tester).onPick, isNull);
+    }
+    await tester.tap(find.byKey(const ValueKey('color-button')));
+    await tester.pumpAndSettle();
+
     // Die Pipette schließt ihn, ein zweiter Druck schaltet sie aus.
     await tester.tap(pipette);
     await tester.pumpAndSettle();
@@ -671,6 +733,227 @@ void main() {
     expect(sketch(tester).strokeCount, 1);
   });
 
+  testWidgets('Tasten wählen Werkzeug, Pipette und Farbe', (tester) async {
+    await start(tester);
+    Future<void> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
+
+    final shade = find.byKey(const ValueKey('shade'));
+    await press(LogicalKeyboardKey.keyM);
+    expect(canvas(tester).tool, Tool.marker);
+    await press(LogicalKeyboardKey.keyF);
+    expect(canvas(tester).tool, Tool.shape);
+    // Zweimal gedrückt bleibt die Pipette an, das Werkzeug löst sie ab.
+    await press(LogicalKeyboardKey.keyI);
+    await press(LogicalKeyboardKey.keyI);
+    expect(canvas(tester).onPick, isNotNull);
+    await press(LogicalKeyboardKey.keyB);
+    expect(canvas(tester).tool, Tool.brush);
+    expect(canvas(tester).onPick, isNull);
+    await press(LogicalKeyboardKey.keyC);
+    expect(shade, findsOneWidget);
+    await press(LogicalKeyboardKey.keyC);
+    expect(shade, findsNothing);
+    final size = find.byKey(const ValueKey('size'));
+    await press(LogicalKeyboardKey.keyS);
+    expect(size, findsOneWidget);
+    await press(LogicalKeyboardKey.keyS);
+    expect(size, findsNothing);
+    // Strg+S speichert nur.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await press(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settleImages(tester);
+    expect(files.saved, hasLength(1));
+    expect(size, findsNothing);
+    // Auch nachdem ein Regler oder Knopf bedient wurde.
+    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('size')));
+    await tester.tap(find.byKey(const ValueKey('tool-button')));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Marker (M)'), findsOneWidget);
+    expect(find.byTooltip('Pinsel (B)'), findsOneWidget);
+    expect(find.byTooltip('Formpinsel (F)'), findsOneWidget);
+    expect(find.byTooltip('Pipette (I)'), findsOneWidget);
+    expect(find.byTooltip('Farbe (C)'), findsOneWidget);
+    expect(find.byTooltip('Größe (S)'), findsOneWidget);
+    await press(LogicalKeyboardKey.keyM);
+    expect(canvas(tester).tool, Tool.marker);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  group('Vibi', () {
+    final bubble = find.byKey(const ValueKey('bubble'));
+
+    void quiet(WidgetTester tester) {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+    }
+
+    testWidgets(
+      'führt mit drei Blasen ein, sie wachsen nur nach oben',
+      (tester) async {
+        quiet(tester);
+        await start(tester, showIntro: true);
+        final phone = defaultTargetPlatform == TargetPlatform.android;
+        final first = tester.getRect(bubble);
+        final vibi = tester.getRect(find.byType(VibiView));
+        expect(vibi.left, lessThan(60));
+        expect(first.left, greaterThan(vibi.right));
+        expect(first.bottom, lessThan(vibi.bottom));
+        final poses = {tester.widget<VibiView>(find.byType(VibiView)).pose};
+
+        // Tasten der App wirken darunter nicht.
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+        expect(canvas(tester).tool, Tool.brush);
+
+        await tester.tapAt(middle);
+        await tester.pumpAndSettle();
+        expect(find.text('F'), findsNWidgets(phone ? 0 : 1));
+        poses.add(tester.widget<VibiView>(find.byType(VibiView)).pose);
+        expect(tester.getRect(bubble).top, lessThan(first.top));
+        expect(tester.getRect(bubble).bottom, first.bottom);
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+        poses.add(tester.widget<VibiView>(find.byType(VibiView)).pose);
+        expect(poses, hasLength(3));
+        expect(find.textContaining('Mausrad'), findsNWidgets(phone ? 0 : 1));
+        expect(
+          find.textContaining('zwei Finger'),
+          phone ? findsWidgets : findsNothing,
+        );
+        final last = tester.getRect(bubble);
+        expect(last.bottomLeft, first.bottomLeft);
+        expect(last.width, first.width);
+
+        await tester.tapAt(middle);
+        await tester.pumpAndSettle();
+        expect(bubble, findsNothing);
+        expect(sketch(tester).strokeCount, 0);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+        await tester.pump();
+        expect(canvas(tester).tool, Tool.marker);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.windows,
+        TargetPlatform.android,
+      }),
+    );
+
+    testWidgets('lässt sich überspringen, auch schmal', (tester) async {
+      quiet(tester);
+      tester.view.devicePixelRatio = 1;
+      await start(tester, showIntro: true);
+      final skip = find.text('Überspringen');
+      expect(tester.getRect(find.byType(FilledButton)).right, 1280 - 28);
+      tester.view.physicalSize = const Size(360, 640);
+      await tester.pumpAndSettle();
+      final button = tester.getRect(find.byType(FilledButton));
+      final vibi = tester.getRect(find.byType(VibiView));
+      expect(button.width, 360 - 32);
+      expect(vibi.bottom, lessThan(button.top));
+      expect(tester.getRect(bubble).bottom, lessThan(vibi.top));
+      expect(tester.takeException(), isNull);
+      await tester.tap(skip);
+      await tester.pumpAndSettle();
+      expect(bubble, findsNothing);
+    });
+
+    for (final size in const [
+      Size(1280, 860),
+      Size(740, 360),
+      Size(411, 890),
+      Size(360, 640),
+    ]) {
+      testWidgets('verdeckt nicht, worauf sie zeigt: $size', (tester) async {
+        quiet(tester);
+        await start(tester, showIntro: true);
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        final zoom = find.byKey(const ValueKey('zoom'));
+        for (final target in [
+          find.byTooltip('Bild öffnen'),
+          find.byKey(const ValueKey('tool-button')),
+          zoom,
+        ]) {
+          final at = tester.getRect(target);
+          expect(at.overlaps(tester.getRect(bubble)), isFalse);
+          final skip = find.byType(FilledButton);
+          if (target == zoom) {
+            expect(skip, findsNothing);
+          } else {
+            expect(at.overlaps(tester.getRect(skip)), isFalse);
+          }
+          await tester.tapAt(const Offset(200, 5));
+          await tester.pumpAndSettle();
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('Zurück-Taste beendet nur die Einführung', (tester) async {
+      quiet(tester);
+      await start(tester, showIntro: true);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(bubble, findsNothing);
+      expect(find.byType(SketchCanvas), findsOneWidget);
+    });
+  });
+
+  testWidgets('Prozentzahl bietet feste Zoomstufen bis 400 %', (tester) async {
+    await start(tester);
+    final number = find.byKey(const ValueKey('zoom-menu'));
+    for (final (text, zoom) in const [('400 %', 4.0), ('75 %', 0.75)]) {
+      await tester.tap(number);
+      await tester.pumpAndSettle();
+      final items = find.byType(MenuItemButton);
+      expect(items, findsNWidgets(8));
+      expect(
+        tester.getRect(items.last).bottom,
+        lessThan(tester.getRect(number).top),
+      );
+      await tester.tap(find.widgetWithText(MenuItemButton, text));
+      await tester.pumpAndSettle();
+      expect(items, findsNothing);
+      expect(view(tester).zoom, closeTo(zoom, 1e-9));
+    }
+    view(tester).zoomTo(20);
+    expect(view(tester).zoom, 4);
+    // Ein Klick daneben schließt nur.
+    await tester.tap(number);
+    await tester.pumpAndSettle();
+    await tester.tapAt(middle);
+    await tester.pumpAndSettle();
+    expect(find.byType(MenuItemButton), findsNothing);
+    expect(sketch(tester).strokeCount, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await tester.pump();
+    expect(canvas(tester).tool, Tool.marker);
+  });
+
+  testWidgets('Knopf dreht um 90° im Uhrzeigersinn, das Bild bleibt ganz zu '
+      'sehen', (tester) async {
+    await start(tester);
+    final button = find.byTooltip('Um 90° drehen');
+    final at = tester.getCenter(button);
+    final scale = view(tester).scale;
+    for (final angle in ['90°', '180°', '270°']) {
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text(angle), findsOneWidget);
+      expect(tester.getCenter(button), at);
+    }
+    expect(view(tester).scale, lessThan(scale));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(view(tester).rotation, 0);
+    expect(view(tester).scale, closeTo(scale, 1e-9));
+  });
+
   testWidgets('auf schmalen Displays läuft nichts über', (tester) async {
     await start(tester);
     tester.view.physicalSize = const Size(360, 640);
@@ -681,6 +964,11 @@ void main() {
     view(tester).transform(rotation: 0.3, scale: 20);
     await tester.pumpAndSettle();
     expect(find.byTooltip('Ansicht gerade stellen'), findsOneWidget);
+    // Zoom und Drehen passen auch gedreht nebeneinander.
+    expect(
+      tester.getCenter(find.byKey(const ValueKey('zoom'))).dy,
+      tester.getCenter(find.byTooltip('Um 90° drehen')).dy,
+    );
     expect(tester.takeException(), isNull);
   });
 }

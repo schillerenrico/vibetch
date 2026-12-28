@@ -36,7 +36,7 @@ Unter Android landet das Ergebnis direkt in der Galerie, im Album „Vibetch“.
 - **Formpinsel:** macht aus Freihändigem eine saubere Linie, einen Kreis, eine Ellipse, ein Dreieck, Viereck, Vieleck oder einen Stern. Alles andere wird geglättet.
 - **Pipette:** nimmt eine Farbe aus dem Bild und kehrt dann zum letzten Werkzeug zurück.
 
-Links stellst du die Größe ein, unten rechts Härte und Zoom.
+Größe und Farbe öffnest du rechts in der Werkzeugleiste, Härte und Zoom stellst du unten rechts ein. Ein Klick auf die Prozentzahl bietet feste Zoomstufen an.
 
 ## Bedienung
 
@@ -46,10 +46,11 @@ Links stellst du die Größe ein, unten rechts Härte und Zoom.
 | **Verschieben** | zwei Finger | rechte oder mittlere Taste |
 | **Zoomen** | zwei Finger | Rad oder Regler unten rechts |
 | **Ansicht drehen** | zwei Finger | Strg oder Umschalt + rechte Taste, Umschalt + Rad |
+| **Um 90° drehen** | Knopf ganz unten rechts | Knopf ganz unten rechts |
 
 Gedreht wird nur die Ansicht, nicht das gespeicherte Bild.
 
-Tasten am PC: **Strg+O** öffnen, **Strg+S** speichern, **Strg+Z** rückgängig, **Strg+Y** wiederholen.
+Tasten am PC: **B** Pinsel, **M** Marker, **F** Formpinsel, **I** Pipette, **S** Größe, **C** Farbe, **Strg+O** öffnen, **Strg+S** speichern, **Strg+Z** rückgängig, **Strg+Y** wiederholen.
 
 ## Deine Daten
 

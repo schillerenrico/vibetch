@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'drawing/soft_mix.dart';
 import 'services/image_files.dart';
+import 'services/first_start.dart';
 import 'ui/sketch_screen.dart';
 import 'ui/theme.dart';
 
@@ -21,7 +22,11 @@ Future<void> main(List<String> args) async {
   });
   await SoftMix.load();
   runApp(
-    VibetchApp(version: await loadAppVersion(), initialPath: args.firstOrNull),
+    VibetchApp(
+      version: await loadAppVersion(),
+      showIntro: await isFirstStart(),
+      initialPath: args.firstOrNull,
+    ),
   );
 }
 
@@ -38,11 +43,15 @@ Future<String> loadAppVersion() async {
 class VibetchApp extends StatelessWidget {
   final String version;
   final String? initialPath;
+
+  /// Beginnt mit der Einführung.
+  final bool showIntro;
   final ImageFiles files;
   const VibetchApp({
     super.key,
     this.version = '',
     this.initialPath,
+    this.showIntro = false,
     this.files = const ImageFiles(),
   });
 
@@ -55,6 +64,7 @@ class VibetchApp extends StatelessWidget {
       version: version,
       files: files,
       initialPath: initialPath,
+      showIntro: showIntro,
     ),
   );
 }

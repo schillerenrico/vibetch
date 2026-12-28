@@ -40,12 +40,10 @@ void main() {
   float cover = texture(uMask, at / uSize).a;
   vec4 under = texture(uUnder, (at + uOffset) / uUnderSize);
   float alpha = cover + under.a * (1.0 - cover);
-  if (cover == 0.0 || under.a == 0.0) {
-    fragColor = vec4(0.0);
-    return;
-  }
-  vec3 below = min(under.rgb / under.a, 1.0);
-  float t = cover / alpha;
+  // Ohne vorzeitiges return, damit kommen manche Windows-Treiber nicht zurecht.
+  float visible = step(0.0001, min(cover, under.a));
+  vec3 below = min(under.rgb / max(under.a, 0.0001), 1.0);
+  float t = cover / max(alpha, 0.0001);
 
   // Auf Weiß, Schwarz und Grau ändern sich alle Kanäle in eine Richtung, dort
   // bleibt es bei der einfachen Mischung.
@@ -55,5 +53,5 @@ void main() {
 
   vec3 plain = mix(below, uInk, t);
   vec3 light = decode(mix(encode(below), encode(uInk), t));
-  fragColor = vec4(max(light - plain, 0.0) * crossing * alpha, 0.0);
+  fragColor = vec4(max(light - plain, 0.0) * crossing * alpha * visible, 0.0);
 }
