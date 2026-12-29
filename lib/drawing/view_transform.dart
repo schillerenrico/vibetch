@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show EdgeInsets;
 
 import 'stroke.dart' show rotate;
 
@@ -13,6 +14,9 @@ class ViewTransform extends ChangeNotifier {
 
   Size _image = Size.zero;
   Size _viewport = Size.zero;
+
+  /// Platz am Rand für die Bedienung, wenn das Bild eingepasst wird.
+  EdgeInsets _margin = EdgeInsets.zero;
   double _pixelRatio = 1;
   double _scale = 1;
   double _rotation = 0;
@@ -37,11 +41,23 @@ class ViewTransform extends ChangeNotifier {
       zoomTo(minZoom * math.pow(maxZoom / minZoom, value));
 
   /// Wird beim Aufbau der Oberfläche aufgerufen und meldet deshalb nichts.
-  void layout(Size viewport, double pixelRatio) {
-    if (viewport == _viewport && pixelRatio == _pixelRatio) return;
+  void layout(
+    Size viewport,
+    double pixelRatio, {
+    EdgeInsets margin = const EdgeInsets.symmetric(
+      horizontal: 72,
+      vertical: 52,
+    ),
+  }) {
+    if (viewport == _viewport &&
+        pixelRatio == _pixelRatio &&
+        margin == _margin) {
+      return;
+    }
     final shift = viewport.center(Offset.zero) - _viewport.center(Offset.zero);
     _viewport = viewport;
     _pixelRatio = pixelRatio;
+    _margin = margin;
     _fitted ? _fit() : _center += shift;
   }
 
@@ -56,15 +72,13 @@ class ViewTransform extends ChangeNotifier {
 
   void _fit() {
     if (_viewport.isEmpty || _image.isEmpty) return;
-    // Auf breiten Fenstern bleibt Platz für die Bedienung am Rand.
-    final side = _viewport.width < 600 ? 12.0 : 72.0;
-    final turned = _turnedImage;
+    final free = _margin.deflateRect(Offset.zero & _viewport);
     final fit = math.min(
-      (_viewport.width - side * 2) / turned.width,
-      (_viewport.height - 104) / turned.height,
+      free.width / _image.width,
+      free.height / _image.height,
     );
     _scale = (fit * _pixelRatio).clamp(minZoom, 1.0) / _pixelRatio;
-    _center = _viewport.center(Offset.zero);
+    _center = free.center;
   }
 
   Offset toImage(Offset view) =>
@@ -73,16 +87,12 @@ class ViewTransform extends ChangeNotifier {
   void zoomTo(double zoom, {Offset? focal}) =>
       transform(focal: focal, scale: zoom / this.zoom);
 
-  void straighten() => _turn(-_rotation);
-
-  /// Eine Vierteldrehung im Uhrzeigersinn.
-  void turnRight() => _turn(math.pi / 2);
-
-  /// Dreht um die Mitte. Ein eingepasstes Bild bleibt eingepasst.
-  void _turn(double angle) {
-    if (!_fitted) return transform(rotation: angle);
-    _rotation = _normalize(_rotation + angle);
-    _fit();
+  /// Zurück auf 100 %, gerade und in die Mitte.
+  void reset() {
+    _rotation = 0;
+    _scale = 1 / _pixelRatio;
+    _center = _margin.deflateRect(Offset.zero & _viewport).center;
+    _fitted = false;
     notifyListeners();
   }
 

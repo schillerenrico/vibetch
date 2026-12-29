@@ -27,16 +27,20 @@ Für ein Update installierst du einfach die neue Version darüber.
 
 Oben links öffnest du ein Bild, oben rechts speicherst du es. Unter Windows kannst du Bilder auch ins Fenster ziehen. Ohne Bild zeichnest du auf einer weißen Fläche.
 
+Unter Android findest du Vibetch auch in der Galerie, wenn du bei einem Bild *Bearbeiten mit* oder *Öffnen mit* wählst.
+
 Unter Android landet das Ergebnis direkt in der Galerie, im Album „Vibetch“. Das Original bleibt dort unverändert.
 
 ## Werkzeuge
 
-- **Marker:** senkrechte Spitze, durchscheinend. Ein Strich deckt überall gleich, jeder weitere darüber stärker.
 - **Pinsel:** rund und deckend, die Härte der Kante ist einstellbar.
 - **Formpinsel:** macht aus Freihändigem eine saubere Linie, einen Kreis, eine Ellipse, ein Dreieck, Viereck, Vieleck oder einen Stern. Alles andere wird geglättet.
+- **Marker:** senkrechte Spitze, durchscheinend. Ein Strich deckt überall gleich, jeder weitere darüber stärker.
 - **Pipette:** nimmt eine Farbe aus dem Bild und kehrt dann zum letzten Werkzeug zurück.
 
-Größe und Farbe öffnest du rechts in der Werkzeugleiste, Härte und Zoom stellst du unten rechts ein. Ein Klick auf die Prozentzahl bietet feste Zoomstufen an.
+Größe, Härte und Farbe öffnest du in der Werkzeugleiste, den Zoom stellst du unten ein. Beim Marker ist die Härte fest. Ein Klick auf die Prozentzahl bietet feste Zoomstufen an.
+
+Das Zahnrad unten rechts öffnet die Einstellungen. Dort legst du fest, ob die Werkzeugleiste links, rechts, oben oder unten sitzt.
 
 ## Bedienung
 
@@ -44,13 +48,12 @@ Größe und Farbe öffnest du rechts in der Werkzeugleiste, Härte und Zoom stel
 | --- | --- | --- |
 | **Zeichnen** | ein Finger oder Stift | linke Taste |
 | **Verschieben** | zwei Finger | rechte oder mittlere Taste |
-| **Zoomen** | zwei Finger | Rad oder Regler unten rechts |
+| **Zoomen** | zwei Finger | Rad oder Regler unten |
 | **Ansicht drehen** | zwei Finger | Strg oder Umschalt + rechte Taste, Umschalt + Rad |
-| **Um 90° drehen** | Knopf ganz unten rechts | Knopf ganz unten rechts |
 
-Gedreht wird nur die Ansicht, nicht das gespeicherte Bild.
+Gedreht wird nur die Ansicht, nicht das gespeicherte Bild. Der Knopf ganz unten links stellt sie wieder gerade, auf 100 % und in die Mitte.
 
-Tasten am PC: **B** Pinsel, **M** Marker, **F** Formpinsel, **I** Pipette, **S** Größe, **C** Farbe, **Strg+O** öffnen, **Strg+S** speichern, **Strg+Z** rückgängig, **Strg+Y** wiederholen.
+Tasten am PC: **B** Pinsel, **F** Formpinsel, **M** Marker, **S** Größe, **H** Härte, **I** Pipette, **C** Farbe, **Strg+O** öffnen, **Strg+S** speichern, **Strg+Z** rückgängig, **Strg+Y** wiederholen, **Strg+0** Arbeitsfläche zurücksetzen.
 
 ## Deine Daten
 

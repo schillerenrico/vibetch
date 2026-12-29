@@ -14,7 +14,9 @@ import 'package:vibetch/drawing/sketch.dart';
 import 'package:vibetch/drawing/stroke.dart';
 import 'package:vibetch/drawing/soft_mix.dart';
 import 'package:vibetch/main.dart';
+import 'package:vibetch/services/settings.dart';
 import 'package:vibetch/ui/sketch_canvas.dart';
+import 'package:vibetch/ui/toast.dart';
 
 void main() {
   final key = GlobalKey();
@@ -59,7 +61,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: const VibetchApp(version: '1.1.0'),
+        child: const VibetchApp(version: '1.2.0'),
       ),
     );
     await tester.runAsync(
@@ -179,12 +181,13 @@ void main() {
     await save(tester, 'zoomstufen');
     await tester.tap(find.byKey(const ValueKey('zoom-menu')));
     await tester.pumpAndSettle();
-    final hardness = tester.getRect(find.byKey(const ValueKey('hardness')));
     for (final (i, at) in [0.0, 0.5, 1.0].indexed) {
+      await tester.tap(find.byKey(const ValueKey('hardness-button')));
+      await tester.pumpAndSettle();
+      final hardness = tester.getRect(find.byKey(const ValueKey('hardness')));
       final drag = await tester.startGesture(hardness.center);
-      await tester.pump(const Duration(milliseconds: 200));
       await drag.moveTo(
-        Offset(hardness.left + hardness.width * at, hardness.center.dy),
+        Offset(hardness.center.dx, hardness.bottom - hardness.height * at),
       );
       await tester.pumpAndSettle();
       if (at == 0) await save(tester, 'weich');
@@ -194,6 +197,12 @@ void main() {
         for (var x = 180.0; x < 560; x += 8) Offset(x, 570 + i * 75),
       ]);
     }
+    // Beim Marker ist die Härte ausgegraut.
+    await choose('Marker');
+    await tester.tap(find.byKey(const ValueKey('hardness-button')));
+    await tester.pumpAndSettle();
+    await save(tester, 'haerte_marker');
+    await choose('Pinsel');
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(900, 680));
     await mouse.moveTo(const Offset(901, 680));
@@ -230,8 +239,9 @@ void main() {
           key: key,
           child: VibetchApp(
             key: UniqueKey(),
-            version: '1.1.0',
+            version: '1.2.0',
             showIntro: true,
+            toolbarSide: ToolbarSide.standard,
           ),
         ),
       );
@@ -258,11 +268,10 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: key,
-          child: VibetchApp(key: UniqueKey(), version: '1.1.0'),
+          child: VibetchApp(key: UniqueKey(), version: '1.2.0'),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Um 90° drehen'));
       await tester.tap(find.byKey(const ValueKey('size-button')));
       await tester.pumpAndSettle();
       final drag = await tester.startGesture(
@@ -272,6 +281,16 @@ void main() {
       await tester.pumpAndSettle();
       await save(tester, 'groesse_$name');
       await drag.up();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('hardness-button')));
+      await tester.pumpAndSettle();
+      final soft = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('hardness'))),
+      );
+      await soft.moveBy(const Offset(0, 20));
+      await tester.pumpAndSettle();
+      await save(tester, 'haerte_$name');
+      await soft.up();
       await tester.pumpAndSettle();
     }
     // Leisten unten mit den breitesten Zahlen, am PC und auf schmalen Handys.
@@ -285,17 +304,132 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: key,
-          child: VibetchApp(key: UniqueKey(), version: '1.1.0'),
+          child: VibetchApp(key: UniqueKey(), version: '1.2.0'),
         ),
       );
       await tester.pumpAndSettle();
       final view = tester.widget<SketchCanvas>(find.byType(SketchCanvas)).view;
-      view
-        ..zoomTo(4)
-        ..turnRight()
-        ..turnRight();
+      view.zoomTo(4);
       await tester.pumpAndSettle();
       await save(tester, 'abstand_$name');
+      if (name == '411') {
+        // Unten sitzt die Gestenleiste von Android.
+        tester.view.padding = const FakeViewPadding(bottom: 72);
+        tester.view.viewPadding = const FakeViewPadding(bottom: 72);
+      }
+      view.zoomTo(0.5);
+      ScaffoldMessenger.of(tester.element(find.byType(SketchCanvas)))
+          .showSnackBar(
+            name == '360'
+                ? Toast(
+                    'Bild ist zu groß (höchstens 16384 Pixel je Seite)',
+                    isError: true,
+                  )
+                : Toast('foto-vibetch.jpg in der Galerie gespeichert'),
+          );
+      await tester.pumpAndSettle();
+      await save(tester, 'meldung_$name');
+      tester.view.resetPadding();
+      tester.view.resetViewPadding();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    }
+    // Zweiter Schritt der Einführung mit der Leiste an allen Rändern.
+    for (final (name, size, ratio) in const [
+      ('pc', Size(1280, 860), 1.0),
+      ('hoch', Size(1080, 2220), 3.0),
+      ('quer', Size(2220, 1080), 3.0),
+    ]) {
+      for (final side in ToolbarSide.values) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = ratio;
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: VibetchApp(
+              key: UniqueKey(),
+              version: '1.2.0',
+              showIntro: true,
+              toolbarSide: side,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        await save(tester, 'tour_${name}_${side.name}');
+        for (var i = 0; i < 2; i++) {
+          await tester.tapAt(const Offset(5, 5));
+          await tester.pumpAndSettle();
+        }
+      }
+    }
+    // Werkzeugleiste an allen Rändern, mit offenem Härteregler.
+    for (final (name, size, ratio) in const [
+      ('pc', Size(1280, 860), 1.0),
+      ('hoch', Size(1080, 2220), 3.0),
+      ('quer', Size(2220, 1080), 3.0),
+    ]) {
+      for (final side in ToolbarSide.values) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = ratio;
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: VibetchApp(
+              key: UniqueKey(),
+              version: '1.2.0',
+              toolbarSide: side,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('hardness-button')));
+        await tester.pumpAndSettle();
+        final drag = await tester.startGesture(
+          tester.getCenter(find.byKey(const ValueKey('hardness'))),
+        );
+        await drag.moveBy(const Offset(0, 20));
+        await tester.pumpAndSettle();
+        await save(tester, 'leiste_${name}_${side.name}');
+        await drag.up();
+        await tester.pumpAndSettle();
+        if (side == ToolbarSide.bottom) {
+          await tester.tap(find.byTooltip('Einstellungen'));
+          await tester.pumpAndSettle();
+          await save(tester, 'einstellungen_$name');
+          await tester.tap(find.byKey(const ValueKey('toolbar-side')));
+          await tester.pumpAndSettle();
+          await save(tester, 'einstellungen_${name}_menue');
+        }
+      }
+    }
+    // Fenster mit den Reglern an beiden Anschlägen.
+    tester.view.physicalSize = const Size(1280, 860);
+    tester.view.devicePixelRatio = 1;
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: key,
+        child: VibetchApp(key: UniqueKey(), version: '1.2.0'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final name in ['size', 'hardness', 'hue']) {
+      await tester.tap(
+        find.byKey(ValueKey(name == 'hue' ? 'color-button' : '$name-button')),
+      );
+      await tester.pumpAndSettle();
+      final slider = tester.getRect(find.byKey(ValueKey(name)));
+      for (final (end, at) in [
+        ('min', name == 'hue' ? slider.centerLeft : slider.bottomCenter),
+        ('max', name == 'hue' ? slider.centerRight : slider.topCenter),
+      ]) {
+        final drag = await tester.startGesture(slider.center);
+        await drag.moveTo(at);
+        await drag.up();
+        await tester.pumpAndSettle();
+        await save(tester, 'rand_${name}_$end');
+      }
     }
     debugDefaultTargetPlatformOverride = null;
     debugDisableShadows = true;

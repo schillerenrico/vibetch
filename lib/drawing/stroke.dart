@@ -2,9 +2,9 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 enum Tool {
-  marker('Marker'),
   brush('Pinsel'),
-  shape('Formpinsel');
+  shape('Formpinsel'),
+  marker('Marker');
 
   final String label;
   const Tool(this.label);

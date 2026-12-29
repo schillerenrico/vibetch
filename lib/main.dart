@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'drawing/soft_mix.dart';
 import 'services/image_files.dart';
-import 'services/first_start.dart';
+import 'services/settings.dart';
 import 'ui/sketch_screen.dart';
 import 'ui/theme.dart';
 
@@ -21,10 +21,12 @@ Future<void> main(List<String> args) async {
     ], await rootBundle.loadString('assets/fonts/OFL-CaveatBrush.txt'));
   });
   await SoftMix.load();
+  final version = await loadAppVersion();
   runApp(
     VibetchApp(
-      version: await loadAppVersion(),
-      showIntro: await isFirstStart(),
+      version: version,
+      showIntro: await isIntroDue(version),
+      toolbarSide: await loadToolbarSide(),
       initialPath: args.firstOrNull,
     ),
   );
@@ -46,12 +48,14 @@ class VibetchApp extends StatelessWidget {
 
   /// Beginnt mit der Einführung.
   final bool showIntro;
+  final ToolbarSide toolbarSide;
   final ImageFiles files;
   const VibetchApp({
     super.key,
     this.version = '',
     this.initialPath,
     this.showIntro = false,
+    this.toolbarSide = ToolbarSide.right,
     this.files = const ImageFiles(),
   });
 
@@ -65,6 +69,7 @@ class VibetchApp extends StatelessWidget {
       files: files,
       initialPath: initialPath,
       showIntro: showIntro,
+      toolbarSide: toolbarSide,
     ),
   );
 }

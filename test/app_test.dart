@@ -9,13 +9,16 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vibetch/drawing/sketch.dart';
 import 'package:vibetch/drawing/stroke.dart';
 import 'package:vibetch/drawing/view_transform.dart';
 import 'package:vibetch/main.dart';
 import 'package:vibetch/services/image_files.dart';
+import 'package:vibetch/services/settings.dart';
 import 'package:vibetch/ui/sketch_canvas.dart';
 import 'package:vibetch/ui/theme.dart';
+import 'package:vibetch/ui/toast.dart';
 import 'package:vibetch/ui/vibi.dart';
 
 /// Öffnet ein rotes Bild und merkt sich, was gespeichert wurde.
@@ -47,13 +50,22 @@ class FakeFiles extends ImageFiles {
 void main() {
   late FakeFiles files;
 
-  Future<void> start(WidgetTester tester, {bool showIntro = false}) async {
+  Future<void> start(
+    WidgetTester tester, {
+    bool showIntro = false,
+    ToolbarSide side = ToolbarSide.right,
+  }) async {
     tester.view.physicalSize = const Size(1280, 860);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     files = FakeFiles();
     await tester.pumpWidget(
-      VibetchApp(version: '0.1.0', files: files, showIntro: showIntro),
+      VibetchApp(
+        version: '0.1.0',
+        files: files,
+        showIntro: showIntro,
+        toolbarSide: side,
+      ),
     );
     await tester.pumpAndSettle();
   }
@@ -133,11 +145,6 @@ void main() {
     await tester.pump();
     expect(sketch(tester).strokeCount, 0);
     expect(sketch(tester).size, const Size(1920, 1080));
-
-    await tester.tap(find.byTooltip('Ansicht gerade stellen'));
-    await tester.pumpAndSettle();
-    expect(view(tester).rotation, 0);
-    expect(find.byTooltip('Ansicht gerade stellen'), findsNothing);
   });
 
   testWidgets('auch kleine Drehungen bleiben, nichts rastet ein', (
@@ -289,15 +296,6 @@ void main() {
       }
       await tester.pump();
       expect(view(tester).rotation, closeTo(math.pi / 2, 1e-6));
-      expect(find.text('90°'), findsOneWidget);
-      expect(
-        tester.getCenter(find.text('90°')).dx,
-        lessThan(tester.getCenter(find.byTooltip('Ansicht gerade stellen')).dx),
-      );
-      view(tester).transform(rotation: -math.pi / 2 - 0.5);
-      await tester.pump();
-      expect(find.text('331°'), findsOneWidget);
-      view(tester).transform(rotation: math.pi / 2 + 0.5);
       expect((view(tester).center - middleOfImage).distance, lessThan(1e-6));
       expect(tester.getCenter(icon), center + const Offset(0, 200));
       await mouse.up();
@@ -348,6 +346,7 @@ void main() {
     final contents = {
       'tool-button': find.byTooltip('Marker'),
       'size-button': find.byKey(const ValueKey('size')),
+      'hardness-button': find.byKey(const ValueKey('hardness')),
       'color-button': find.byKey(const ValueKey('shade')),
     };
     for (final open in [...contents.keys, ...contents.keys]) {
@@ -447,23 +446,71 @@ void main() {
     expect(sketch(tester).strokeCount, 0);
   });
 
-  testWidgets('Härte: Vorschau beim Regeln, nicht beim Marker', (tester) async {
+  testWidgets('Bilder aus der Galerie öffnen, vorher Rückfrage', (
+    tester,
+  ) async {
+    const channel = MethodChannel('vibetch/gallery');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final bytes = (await tester.runAsync(() async {
+      final image = await Sketch.blank().render();
+      return ImageFiles.encode(image, jpeg: false);
+    }))!;
+    var name = 'eins.png';
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'takeHandedOver'
+          ? {'name': name, 'bytes': bytes}
+          : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    // Beim Start.
+    await start(tester);
+    await settleImages(tester);
+    expect(sketch(tester).path, 'eins.png');
+
+    // Während die App läuft.
+    await draw(tester);
+    name = 'zwei.png';
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('handedOver')),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(sketch(tester).path, 'eins.png');
+    await tester.tap(find.text('Verwerfen'));
+    await settleImages(tester);
+    expect(sketch(tester).path, 'zwei.png');
+    expect(sketch(tester).strokeCount, 0);
+  });
+
+  testWidgets('Härte: Vorschau beim Regeln, beim Marker ausgegraut', (
+    tester,
+  ) async {
     await start(tester);
     double opacity() => tester
         .widget<AnimatedOpacity>(find.byKey(const ValueKey('size-preview')))
         .opacity;
     final slider = find.byKey(const ValueKey('hardness'));
-    final zoom = find.byKey(const ValueKey('zoom'));
-    expect(tester.getCenter(slider).dx, lessThan(tester.getRect(zoom).left));
-    expect(tester.getCenter(slider).dy, tester.getCenter(zoom).dy);
-    expect(find.text('100 %'), findsOneWidget);
+    final button = find.byKey(const ValueKey('hardness-button'));
+    Color? iconColor() => tester
+        .widget<Icon>(find.descendant(of: button, matching: find.byType(Icon)))
+        .color;
+    double y(String key) => tester.getCenter(find.byKey(ValueKey(key))).dy;
+    expect(y('hardness-button'), greaterThan(y('size-button')));
+    expect(y('hardness-button'), lessThan(y('pipette-button')));
+    expect(slider, findsNothing);
+    expect(iconColor(), isNull);
     await draw(tester);
     expect(sketch(tester).top!.softness, 0);
-    final gesture = await tester.startGesture(
-      tester.getRect(slider).centerRight - const Offset(1, 0),
-    );
-    for (var i = 0; i < 12; i++) {
-      await gesture.moveBy(const Offset(-10, 0));
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('100 %'), findsOneWidget);
+    final gesture = await tester.startGesture(tester.getCenter(slider));
+    for (var i = 0; i < 13; i++) {
+      await gesture.moveBy(const Offset(0, 10));
       await tester.pump();
     }
     expect(opacity(), 1);
@@ -483,13 +530,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(opacity(), 0);
     await draw(tester);
+    expect(slider, findsNothing);
     expect(sketch(tester).top!.softness, 1);
 
+    // Beim Marker geht das Fenster auf und lässt sich nur verschieben.
     await tester.tap(find.byKey(const ValueKey('tool-button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Marker'));
     await tester.pumpAndSettle();
-    expect(slider, findsNothing);
+    expect(iconColor(), Colors.white30);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).onChanged, isNull);
+    final before = tester.getCenter(slider);
+    await tester.dragFrom(before, const Offset(-200, -60));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(slider), before + const Offset(-200, -60));
+    expect(find.text('0 %'), findsOneWidget);
+    expect(opacity(), 0);
+    // Zurück beim Pinsel ist er wieder bedienbar.
+    await tester.tap(find.byKey(const ValueKey('tool-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Pinsel'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).onChanged, isNotNull);
+    expect(iconColor(), isNull);
   });
 
   testWidgets('Werkzeugwahl schließt, verschoben bleibt sie offen', (
@@ -503,6 +568,9 @@ void main() {
     expect(marker, findsOneWidget);
     expect(find.byTooltip('Pinsel'), findsOneWidget);
     expect(find.byTooltip('Formpinsel'), findsOneWidget);
+    double x(String tool) => tester.getCenter(find.byTooltip(tool)).dx;
+    expect(x('Pinsel'), lessThan(x('Formpinsel')));
+    expect(x('Formpinsel'), lessThan(x('Marker')));
     // Direkt neben den Knöpfen.
     expect(
       tester.getCenter(button).dx - tester.getCenter(marker).dx,
@@ -654,7 +722,7 @@ void main() {
     expect(canvas(tester).tool, Tool.shape);
 
     // Ebenso jeder andere Menüpunkt.
-    for (final name in ['tool-button', 'size-button']) {
+    for (final name in ['tool-button', 'size-button', 'hardness-button']) {
       await tester.tap(pipette);
       await tester.pumpAndSettle();
       expect(canvas(tester).onPick, isNotNull);
@@ -672,6 +740,47 @@ void main() {
     await tester.tap(pipette);
     await tester.pumpAndSettle();
     expect(canvas(tester).onPick, isNull);
+  });
+
+  testWidgets('Meldung gleitet über den Reglern herein und wieder hinaus', (
+    tester,
+  ) async {
+    await start(tester);
+    final context = tester.element(find.byType(SketchCanvas));
+    ScaffoldMessenger.of(context).showSnackBar(Toast('Hallo'));
+    final text = find.text('Hallo');
+    double opacity() => tester
+        .widget<FadeTransition>(
+          find.descendant(
+            of: find.byType(Toast),
+            matching: find.byType(FadeTransition),
+          ),
+        )
+        .opacity
+        .value;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(opacity(), inExclusiveRange(0.2, 0.9));
+    final early = tester.getCenter(text).dy;
+    await tester.pumpAndSettle();
+    expect(opacity(), 1);
+    final resting = tester.getRect(find.byKey(const ValueKey('toast')));
+    expect(early, greaterThan(resting.center.dy + 2));
+    expect(resting.center.dx, closeTo(640, 1));
+    expect(resting.width, lessThan(200));
+    expect(
+      resting.bottom,
+      lessThan(tester.getRect(find.byKey(const ValueKey('zoom'))).top),
+    );
+    // Daneben lässt sich weiter zeichnen.
+    await tester.tapAt(Offset(300, resting.center.dy - 40));
+    await tester.pump();
+    expect(sketch(tester).strokeCount, 1);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(opacity(), inExclusiveRange(0.1, 0.95));
+    await tester.pumpAndSettle();
+    expect(text, findsNothing);
   });
 
   testWidgets('Zurück-Taste fragt bei ungespeicherten Strichen', (
@@ -761,6 +870,11 @@ void main() {
     expect(size, findsOneWidget);
     await press(LogicalKeyboardKey.keyS);
     expect(size, findsNothing);
+    final hardness = find.byKey(const ValueKey('hardness'));
+    await press(LogicalKeyboardKey.keyH);
+    expect(hardness, findsOneWidget);
+    await press(LogicalKeyboardKey.keyH);
+    expect(hardness, findsNothing);
     // Strg+S speichert nur.
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await press(LogicalKeyboardKey.keyS);
@@ -868,30 +982,41 @@ void main() {
       Size(411, 890),
       Size(360, 640),
     ]) {
-      testWidgets('verdeckt nicht, worauf sie zeigt: $size', (tester) async {
-        quiet(tester);
-        await start(tester, showIntro: true);
-        tester.view.physicalSize = size;
-        await tester.pumpAndSettle();
-        final zoom = find.byKey(const ValueKey('zoom'));
-        for (final target in [
-          find.byTooltip('Bild öffnen'),
-          find.byKey(const ValueKey('tool-button')),
-          zoom,
-        ]) {
-          final at = tester.getRect(target);
-          expect(at.overlaps(tester.getRect(bubble)), isFalse);
-          final skip = find.byType(FilledButton);
-          if (target == zoom) {
-            expect(skip, findsNothing);
-          } else {
-            expect(at.overlaps(tester.getRect(skip)), isFalse);
-          }
-          await tester.tapAt(const Offset(200, 5));
+      for (final side in ToolbarSide.values) {
+        testWidgets('verdeckt nicht, worauf sie zeigt: $size ${side.name}', (
+          tester,
+        ) async {
+          quiet(tester);
+          await start(tester, showIntro: true, side: side);
+          tester.view.physicalSize = size;
           await tester.pumpAndSettle();
-        }
-        expect(tester.takeException(), isNull);
-      });
+          final zoom = find.byKey(const ValueKey('zoom'));
+          final color = find.byKey(const ValueKey('color-button'));
+          for (final target in [find.byTooltip('Bild öffnen'), color, zoom]) {
+            var at = tester.getRect(target);
+            if (target == color) {
+              // Die ganze Leiste, auch Vibi steht nicht darauf.
+              at = at.expandToInclude(
+                tester.getRect(find.byKey(const ValueKey('tool-button'))),
+              );
+              expect(
+                at.deflate(4).overlaps(tester.getRect(find.byType(VibiView))),
+                isFalse,
+              );
+            }
+            expect(at.overlaps(tester.getRect(bubble)), isFalse);
+            final skip = find.byType(FilledButton);
+            if (target == zoom) {
+              expect(skip, findsNothing);
+            } else {
+              expect(at.overlaps(tester.getRect(skip)), isFalse);
+            }
+            await tester.tapAt(const Offset(200, 5));
+            await tester.pumpAndSettle();
+          }
+          expect(tester.takeException(), isNull);
+        });
+      }
     }
 
     testWidgets('Zurück-Taste beendet nur die Einführung', (tester) async {
@@ -903,6 +1028,154 @@ void main() {
       expect(find.byType(SketchCanvas), findsOneWidget);
     });
   });
+
+  testWidgets('Arbeitsfläche zurücksetzen: Knopf, Strg+0, Strg+Z und Strg+Y', (
+    tester,
+  ) async {
+    await start(tester);
+    await draw(tester);
+    final button = find.byTooltip('Arbeitsfläche zurücksetzen (Strg+0)');
+    double x(String tooltip) => tester.getCenter(find.byTooltip(tooltip)).dx;
+    expect(tester.getCenter(button).dx, lessThan(x('Rückgängig (Strg+Z)')));
+    expect(x('Rückgängig (Strg+Z)'), lessThan(x('Wiederholen (Strg+Y)')));
+    final center = view(tester).center;
+    Future<void> control(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    for (final reset in [
+      () => tester.tap(button),
+      () => control(LogicalKeyboardKey.digit0),
+      () => control(LogicalKeyboardKey.numpad0),
+    ]) {
+      view(tester)
+          .transform(rotation: 0.7, scale: 1.4, pan: const Offset(90, -40));
+      await tester.pumpAndSettle();
+      await reset();
+      await tester.pumpAndSettle();
+      expect(view(tester).rotation, 0);
+      expect(view(tester).zoom, 1);
+      expect(view(tester).center, center);
+      expect(find.text('100 %'), findsOneWidget);
+      // Die Zeichnung bleibt.
+      expect(sketch(tester).strokeCount, 1);
+    }
+    await control(LogicalKeyboardKey.keyZ);
+    expect(sketch(tester).strokeCount, 0);
+    await control(LogicalKeyboardKey.keyY);
+    expect(sketch(tester).strokeCount, 1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Einstellung richtet die Werkzeugleiste aus', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await start(tester);
+    Offset at(String key) => tester.getCenter(find.byKey(ValueKey(key)));
+    expect(at('tool-button').dx, at('color-button').dx);
+    final gear = find.byTooltip('Einstellungen');
+    expect(tester.getCenter(gear).dx, greaterThan(1230));
+    expect(tester.getCenter(gear).dy, at('zoom').dy);
+    for (final side in [
+      ToolbarSide.bottom,
+      ToolbarSide.left,
+      ToolbarSide.top,
+      ToolbarSide.right,
+    ]) {
+      await tester.tap(gear);
+      await tester.pumpAndSettle();
+      expect(find.text('Ausrichtung der Werkzeugleiste'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('toolbar-side')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(side.label).last);
+      await tester.pumpAndSettle();
+      // Gilt sofort, noch bei offenem Fenster.
+      final first = at('tool-button'), last = at('color-button');
+      final middle = (first + last) / 2;
+      switch (side) {
+        case ToolbarSide.left:
+          expect(middle.dx, lessThan(60));
+        case ToolbarSide.right:
+          expect(middle.dx, greaterThan(1220));
+        case ToolbarSide.top:
+          expect(middle.dy, inExclusiveRange(56, 120));
+        case ToolbarSide.bottom:
+          expect(middle.dy, inExclusiveRange(740, 800));
+      }
+      if (side.isHorizontal) {
+        expect(first.dy, last.dy);
+        expect(first.dx, lessThan(last.dx));
+        expect(middle.dx, 640);
+      } else {
+        expect(first.dx, last.dx);
+        expect(first.dy, lessThan(last.dy));
+      }
+      expect(await loadToolbarSide(), side);
+      await tester.tap(find.byTooltip('Schließen'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+    }
+  });
+
+  for (final size in const [
+    Size(1280, 860),
+    Size(740, 360),
+    Size(411, 890),
+    Size(360, 640),
+  ]) {
+    for (final side in ToolbarSide.values) {
+      testWidgets('nichts überdeckt sich: $size ${side.name}', (tester) async {
+        await start(tester, side: side);
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        Rect rect(Finder finder) => tester.getRect(finder);
+        Rect key(String key) => rect(find.byKey(ValueKey(key)));
+        final row = [
+          rect(find.byTooltip('Wiederholen')),
+          key('zoom-menu').expandToInclude(key('zoom')),
+          rect(find.byTooltip('Einstellungen')),
+        ];
+        final zoomBar = Rect.fromLTRB(
+          row[1].left - 14,
+          row[1].top,
+          row[1].right + 22,
+          row[1].bottom,
+        );
+        // Auf schmalen Displays mittig zwischen den Knöpfen.
+        expect(
+          zoomBar.center.dx,
+          closeTo(
+            size.width < 448 ? (150 + size.width - 58) / 2 : size.width / 2,
+            0.5,
+          ),
+        );
+        expect(zoomBar.left - row[0].right, greaterThanOrEqualTo(8));
+        expect(row[2].left - zoomBar.right, greaterThanOrEqualTo(8));
+        final toolbar = key('tool-button').expandToInclude(key('color-button'));
+        expect(toolbar.overlaps(zoomBar), isFalse);
+        expect(toolbar.overlaps(row[2]), isFalse);
+        for (final (button, content) in const [
+          ('tool-button', null),
+          ('size-button', 'size'),
+          ('hardness-button', 'hardness'),
+          ('color-button', 'shade'),
+        ]) {
+          await tester.tap(find.byKey(ValueKey(button)));
+          await tester.pumpAndSettle();
+          final panel = rect(
+            content == null
+                ? find.byTooltip('Marker')
+                : find.byKey(ValueKey(content)),
+          );
+          expect(panel.overlaps(toolbar), isFalse, reason: button);
+          expect(panel.overlaps(zoomBar), isFalse, reason: button);
+          expect((Offset.zero & size).expandToInclude(panel).size, size);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 
   testWidgets('Prozentzahl bietet feste Zoomstufen bis 400 %', (tester) async {
     await start(tester);
@@ -935,25 +1208,6 @@ void main() {
     expect(canvas(tester).tool, Tool.marker);
   });
 
-  testWidgets('Knopf dreht um 90° im Uhrzeigersinn, das Bild bleibt ganz zu '
-      'sehen', (tester) async {
-    await start(tester);
-    final button = find.byTooltip('Um 90° drehen');
-    final at = tester.getCenter(button);
-    final scale = view(tester).scale;
-    for (final angle in ['90°', '180°', '270°']) {
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-      expect(find.text(angle), findsOneWidget);
-      expect(tester.getCenter(button), at);
-    }
-    expect(view(tester).scale, lessThan(scale));
-    await tester.tap(button);
-    await tester.pumpAndSettle();
-    expect(view(tester).rotation, 0);
-    expect(view(tester).scale, closeTo(scale, 1e-9));
-  });
-
   testWidgets('auf schmalen Displays läuft nichts über', (tester) async {
     await start(tester);
     tester.view.physicalSize = const Size(360, 640);
@@ -963,11 +1217,10 @@ void main() {
     expect(tester.takeException(), isNull);
     view(tester).transform(rotation: 0.3, scale: 20);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Ansicht gerade stellen'), findsOneWidget);
-    // Zoom und Drehen passen auch gedreht nebeneinander.
+    // Zoom und Rückgängig liegen nebeneinander.
     expect(
-      tester.getCenter(find.byKey(const ValueKey('zoom'))).dy,
-      tester.getCenter(find.byTooltip('Um 90° drehen')).dy,
+      tester.getRect(find.byKey(const ValueKey('zoom-menu'))).left,
+      greaterThan(tester.getRect(find.byTooltip('Wiederholen')).right + 16),
     );
     expect(tester.takeException(), isNull);
   });

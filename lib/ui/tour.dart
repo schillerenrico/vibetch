@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../drawing/stroke.dart';
+import '../services/settings.dart';
 import 'theme.dart';
 import 'tour_arrow.dart';
 import 'vibi.dart';
@@ -50,9 +51,10 @@ List<Speech> _introduction() {
       title: 'Werkzeuge',
       points: [
         (toolIcons[Tool.brush]!, withKey('Pinsel', '[B]')),
-        (toolIcons[Tool.marker]!, withKey('Marker', '[M]')),
         (toolIcons[Tool.shape]!, withKey('Formpinsel', '[F]')),
+        (toolIcons[Tool.marker]!, withKey('Marker', '[M]')),
         (sizeIcon, withKey('Größe', '[S]')),
+        (hardnessIcon, withKey('Härte', '[H]')),
         (Icons.colorize_rounded, withKey('Pipette', '[I]')),
         (Icons.palette_rounded, withKey('Farbe', '[C]')),
       ],
@@ -76,9 +78,10 @@ List<Speech> _introduction() {
                 Icons.zoom_in_rounded,
                 'Zoomen: Mausrad, Regler oder Klick auf die Prozentzahl',
               ),
+              (Icons.filter_center_focus_rounded, 'Zurücksetzen: [Strg] + [0]'),
               (
-                Icons.rotate_90_degrees_cw_rounded,
-                'Um 90° drehen: Knopf ganz unten rechts',
+                Icons.settings_rounded,
+                'Werkzeugleiste verschieben: Zahnrad unten rechts',
               ),
             ]
           : const [
@@ -92,8 +95,12 @@ List<Speech> _introduction() {
                 'Zoomen: zwei Finger spreizen, Regler oder Prozentzahl antippen',
               ),
               (
-                Icons.rotate_90_degrees_cw_rounded,
-                'Um 90° drehen: Knopf ganz unten rechts',
+                Icons.filter_center_focus_rounded,
+                'Zurücksetzen: Knopf ganz unten links',
+              ),
+              (
+                Icons.settings_rounded,
+                'Werkzeugleiste verschieben: Zahnrad unten rechts',
               ),
             ],
       closing: 'Probiers aus!',
@@ -102,24 +109,29 @@ List<Speech> _introduction() {
 }
 
 /// Zeigt die Einführung, abgedunkelt über der ganzen App.
-/// [keys] sitzen an den Stellen, auf die Vibi zeigt.
-Future<void> showTour(BuildContext context, Map<TourTarget, GlobalKey> keys) =>
-    showGeneralDialog<void>(
-      context: context,
-      // Abgedunkelt wird mit dem Pfeil, die gezeigte Stelle bleibt hell.
-      barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 200),
-      transitionBuilder: (_, animation, _, child) =>
-          FadeTransition(opacity: animation, child: child),
-      pageBuilder: (_, _, _) => _Tour(_introduction(), keys),
-    );
+/// [keys] sitzen an den Stellen, auf die Vibi zeigt, die Werkzeugleiste am Rand
+/// [side].
+Future<void> showTour(
+  BuildContext context,
+  Map<TourTarget, GlobalKey> keys,
+  ToolbarSide side,
+) => showGeneralDialog<void>(
+  context: context,
+  // Abgedunkelt wird mit dem Pfeil, die gezeigte Stelle bleibt hell.
+  barrierColor: Colors.transparent,
+  transitionDuration: const Duration(milliseconds: 200),
+  transitionBuilder: (_, animation, _, child) =>
+      FadeTransition(opacity: animation, child: child),
+  pageBuilder: (_, _, _) => _Tour(_introduction(), keys, side),
+);
 
 /// Vibi unten links mit Sprechblase. Ein Klick irgendwohin geht weiter, der
 /// Knopf beendet alles. Im letzten Schritt gibt es ihn nicht mehr.
 class _Tour extends StatefulWidget {
   final List<Speech> speeches;
   final Map<TourTarget, GlobalKey> keys;
-  const _Tour(this.speeches, this.keys);
+  final ToolbarSide side;
+  const _Tour(this.speeches, this.keys, this.side);
 
   @override
   State<_Tour> createState() => _TourState();
@@ -199,12 +211,20 @@ class _TourState extends State<_Tour> with SingleTickerProviderStateMixin {
     final margin = narrow ? 16.0 : 28.0;
     final width = narrow
         ? (box.maxHeight * 0.24).clamp(110.0, 230.0)
-        : (box.maxHeight * 0.55).clamp(150.0, 330.0);
+        : (box.maxHeight * (widget.side == ToolbarSide.bottom ? 0.48 : 0.55))
+              .clamp(150.0, 330.0);
     final height = width * VibiView.aspect;
     final speech = widget.speeches[_step];
     final small = narrow || box.maxHeight < 520;
     // Im Querformat dicht am Rand, sonst läge der Knopf auf den Werkzeugen.
-    final low = narrow || !small ? margin : 10.0;
+    final low = narrow ? 8.0 : (small ? 10.0 : margin);
+    // Oberkante der Werkzeugleiste, wenn sie unten sitzt.
+    final bar = widget.side == ToolbarSide.bottom ? 124.0 : 0.0;
+    // Links macht alles der Leiste Platz.
+    final indent = widget.side == ToolbarSide.left ? 62.0 : 0.0;
+    final isTools = speech.target == TourTarget.tools;
+    // Oben bleiben die Leiste und darunter der Pfeil frei.
+    final isBelowBar = isTools && widget.side == ToolbarSide.top;
     final vibi = VibiView(pose: speech.pose, width: width);
 
     /// Schrumpft notfalls, statt über den Rand zu laufen.
@@ -222,7 +242,7 @@ class _TourState extends State<_Tour> with SingleTickerProviderStateMixin {
         padding: EdgeInsets.fromLTRB(
           margin,
           // Platz für den Pfeil nach oben links.
-          speech.target == TourTarget.open ? 130 : margin,
+          speech.target == TourTarget.open ? 130 : (isBelowBar ? 196 : margin),
           margin,
           low,
         ),
@@ -231,34 +251,53 @@ class _TourState extends State<_Tour> with SingleTickerProviderStateMixin {
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
             Flexible(
-              child: bubble(
-                // Rechts bleiben die Werkzeuge frei, wenn es um sie geht.
-                box.maxWidth -
-                    margin -
-                    (speech.target == TourTarget.tools ? 78 : margin),
-                Alignment.bottomLeft,
+              child: Padding(
+                padding: EdgeInsets.only(left: indent),
+                child: bubble(
+                  // Rechts bleiben die Werkzeuge frei, wenn es um sie geht.
+                  box.maxWidth -
+                      margin -
+                      (isTools && widget.side == ToolbarSide.right
+                          ? 78
+                          : margin) -
+                      indent,
+                  Alignment.bottomLeft,
+                ),
               ),
             ),
             const SizedBox(height: 22),
-            Align(alignment: Alignment.centerLeft, child: vibi),
-            const SizedBox(height: 14),
+            Padding(
+              padding: EdgeInsets.only(left: indent),
+              child: Align(alignment: Alignment.centerLeft, child: vibi),
+            ),
+            SizedBox(height: math.max(14, bar + 14 - low - 48)),
             // Der Platz bleibt frei, damit Vibi nicht springt.
             _isLast ? const SizedBox(height: 48) : _button(),
           ],
         ),
       );
     }
-    final left = margin + width + 32;
-    final right = small ? 90.0 : 134.0;
+    final left = margin + indent + width + 32;
+    // Im Querformat unter der Leiste reicht die Blase neben dem Knopf bis unten.
+    final isBeside = isBelowBar && small;
+    final right = isBeside ? 182.0 : (small ? 90.0 : 134.0);
     return Stack(
       children: [
-        Positioned(left: margin, bottom: margin, child: vibi),
+        Positioned(left: margin + indent, bottom: margin, child: vibi),
         // Unten fest, eine längere Blase wächst nur nach oben.
         Positioned(
           left: left,
           right: right,
-          top: small ? 10 : margin,
-          bottom: math.max(margin + height * 0.42, small ? low + 60 : 0),
+          top: isBelowBar ? (small ? 134 : 196) : (small ? 10 : margin),
+          bottom: isBeside
+              ? low
+              : math.max(
+                  margin + height * 0.42,
+                  math.max(
+                    small ? low + 60 : 0,
+                    bar == 0 ? 0 : bar + (small ? 12 : 76),
+                  ),
+                ),
           child: bubble(
             (box.maxWidth - left - right).clamp(0, 540),
             Alignment.bottomLeft,

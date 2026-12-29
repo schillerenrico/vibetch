@@ -24,6 +24,7 @@ const toolIcons = {
 };
 
 const sizeIcon = Icons.line_weight_rounded;
+const hardnessIcon = Icons.blur_circular_rounded;
 
 /// Bedient man die App mit Maus und Tasten statt mit Fingern?
 bool get hasKeyboard => defaultTargetPlatform != TargetPlatform.android;
@@ -42,16 +43,11 @@ ThemeData buildTheme() => ThemeData(
     surface: Palette.background,
     onSurface: Palette.text,
   ),
-  snackBarTheme: SnackBarThemeData(
-    behavior: SnackBarBehavior.floating,
-    width: 380,
-    backgroundColor: Palette.accent,
-    contentTextStyle: textStyle(15, weight: 700, color: Colors.black),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-  ),
+  // Aussehen und Bewegung stehen in `toast.dart`.
+  snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
 );
 
-/// Schlanke Regler für Größe und Zoom.
+/// Schlanke Regler für Größe, Härte und Zoom.
 final sliderTheme = SliderThemeData(
   trackHeight: 4,
   thumbShape: const RoundSliderThumbShape(
@@ -63,6 +59,9 @@ final sliderTheme = SliderThemeData(
   activeTrackColor: Palette.accent,
   inactiveTrackColor: Colors.white24,
   thumbColor: Colors.white,
+  disabledActiveTrackColor: Colors.white24,
+  disabledInactiveTrackColor: Colors.white12,
+  disabledThumbColor: const Color(0xFF6B737D),
 );
 
 /// Nunito ist eine variable Schrift, die Stärke wird deshalb doppelt gesetzt.

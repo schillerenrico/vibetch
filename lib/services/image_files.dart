@@ -71,6 +71,32 @@ class ImageFiles {
 
   static const _gallery = MethodChannel('vibetch/gallery');
 
+  /// Bild, das eine andere Android-App übergeben hat, sonst null.
+  Future<XFile?> handedOver() async {
+    final Map<String, Object?>? file;
+    try {
+      // Unter Windows antwortet niemand, das zählt wie kein Bild.
+      file = await OptionalMethodChannel(_gallery.name)
+          .invokeMapMethod<String, Object?>('takeHandedOver');
+    } on PlatformException {
+      throw const UserMessageException('Bild lässt sich nicht öffnen');
+    }
+    if (file == null) return null;
+    return XFile.fromData(
+      file['bytes']! as Uint8List,
+      path: file['name']! as String,
+    );
+  }
+
+  /// Ruft [callback], wenn ein Bild kommt, während die App schon läuft.
+  void onHandedOver(VoidCallback? callback) => _gallery.setMethodCallHandler(
+    callback == null
+        ? null
+        : (call) async {
+            if (call.method == 'handedOver') callback();
+          },
+  );
+
   /// Fragt nach dem Speicherort und schreibt das Bild als PNG oder JPEG. Unter
   /// Android kommt es ohne Frage in die Galerie, im Format des Originals.
   /// [source] ist der Pfad des geöffneten Bilds. Liefert die Meldung für den

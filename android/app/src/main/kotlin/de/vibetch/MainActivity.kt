@@ -1,8 +1,12 @@
 package de.vibetch
 
 import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -10,24 +14,73 @@ import java.io.IOException
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
+    private var channel: MethodChannel? = null
+
+    /** Bild, das eine andere App übergeben hat, bis Dart es abholt. */
+    private var handedOver: Uri? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        handedOver = imageOf(intent)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handedOver = imageOf(intent) ?: return
+        channel?.invokeMethod("handedOver", null)
+    }
+
+    /** Bild aus „Bearbeiten mit“ oder „Öffnen mit“. */
+    private fun imageOf(intent: Intent) = when (intent.action) {
+        Intent.ACTION_EDIT, Intent.ACTION_VIEW -> intent.data
+        else -> null
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vibetch/gallery")
-            .setMethodCallHandler { call, result ->
-                if (call.method != "save") return@setMethodCallHandler result.notImplemented()
-                val name = call.argument<String>("name")!!
-                val mimeType = call.argument<String>("mimeType")!!
-                val bytes = call.argument<ByteArray>("bytes")!!
-                thread {
-                    val saved = runCatching { saveToGallery(name, mimeType, bytes) }
-                    runOnUiThread {
-                        saved.fold(
-                            { result.success(it) },
-                            { result.error("save", it.message, null) },
-                        )
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vibetch/gallery").apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "save" -> {
+                        val name = call.argument<String>("name")!!
+                        val mimeType = call.argument<String>("mimeType")!!
+                        val bytes = call.argument<ByteArray>("bytes")!!
+                        inBackground(result) { saveToGallery(name, mimeType, bytes) }
                     }
+                    "takeHandedOver" -> {
+                        val uri = handedOver
+                        handedOver = null
+                        if (uri == null) result.success(null) else inBackground(result) { read(uri) }
+                    }
+                    else -> result.notImplemented()
                 }
             }
+        }
+    }
+
+    private fun inBackground(result: MethodChannel.Result, action: () -> Any) {
+        thread {
+            val outcome = runCatching(action)
+            runOnUiThread {
+                outcome.fold(
+                    { result.success(it) },
+                    { result.error("gallery", it.message, null) },
+                )
+            }
+        }
+    }
+
+    private fun read(uri: Uri): Map<String, Any> {
+        val bytes = (contentResolver.openInputStream(uri) ?: throw IOException("Kein Zugriff")).use { it.readBytes() }
+        // Nicht jede App nennt einen Namen, das Bild geht auch ohne auf.
+        val name = runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull() ?: "Bild"
+        // An der Endung hängt, in welchem Format gespeichert wird.
+        val isJpeg = contentResolver.getType(uri) == "image/jpeg"
+        val hasEnding = name.endsWith(".jpg", true) || name.endsWith(".jpeg", true)
+        return mapOf("name" to if (isJpeg && !hasEnding) "$name.jpg" else name, "bytes" to bytes)
     }
 
     /**

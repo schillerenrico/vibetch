@@ -7,11 +7,22 @@ import 'floating_panel.dart';
 class ColorPicker extends StatelessWidget {
   final HSVColor color;
   final ValueChanged<HSVColor> onChanged;
-  const ColorPicker({super.key, required this.color, required this.onChanged});
+
+  final double width;
+
+  /// Höhe des Farbfelds.
+  final double shadeHeight;
+  const ColorPicker({
+    super.key,
+    required this.color,
+    required this.onChanged,
+    this.width = 350,
+    this.shadeHeight = 180,
+  });
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: 350,
+    width: width,
     child: Row(
       children: [
         const PanelGrip(),
@@ -22,7 +33,7 @@ class ColorPicker extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(
-                  height: 180,
+                  height: shadeHeight,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(6),
                     child: _DragArea(
@@ -48,7 +59,7 @@ class ColorPicker extends StatelessWidget {
                           border: Border.all(color: Colors.white, width: 2),
                         ),
                       ),
-                      const SizedBox(width: 22),
+                      const SizedBox(width: 24),
                       Expanded(
                         child: SizedBox(
                           height: 32,
@@ -62,7 +73,8 @@ class ColorPicker extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      // So schließt der Punkt ganz rechts mit dem Farbfeld ab.
+                      const SizedBox(width: 12),
                     ],
                   ),
                 ),
