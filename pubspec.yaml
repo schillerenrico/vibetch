@@ -1,7 +1,7 @@
 name: vibetch
 description: Vibetch - Bilder öffnen und darauf zeichnen (Windows & Android)
 publish_to: 'none'
-version: 1.4.0
+version: 1.4.1
 
 environment:
   sdk: ^3.14.4

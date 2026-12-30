@@ -12,12 +12,16 @@ class FloatingPanel extends StatefulWidget {
 
   /// Meldet jedes Anfassen, damit es über andere Fenster rücken kann.
   final VoidCallback? onTouched;
+
+  /// Unsichtbar behält es seinen Platz, bis es wieder erscheint.
+  final bool isVisible;
   final Widget child;
   const FloatingPanel({
     super.key,
     required this.anchor,
     this.onMoved,
     this.onTouched,
+    this.isVisible = true,
     required this.child,
   });
 
@@ -48,20 +52,24 @@ class _FloatingPanelState extends State<FloatingPanel> {
 
   @override
   Widget build(BuildContext context) => Positioned.fill(
-    child: CustomSingleChildLayout(
-      delegate: _PanelLayout(widget.anchor, _position),
-      child: Listener(
-        onPointerDown: (_) => widget.onTouched?.call(),
-        child: Material(
-          key: _panel,
-          color: Palette.panel,
-          elevation: 8,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: const BorderSide(color: Palette.line),
+    child: Visibility(
+      visible: widget.isVisible,
+      maintainState: true,
+      child: CustomSingleChildLayout(
+        delegate: _PanelLayout(widget.anchor, _position),
+        child: Listener(
+          onPointerDown: (_) => widget.onTouched?.call(),
+          child: Material(
+            key: _panel,
+            color: Palette.panel,
+            elevation: 8,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: const BorderSide(color: Palette.line),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: widget.child,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: widget.child,
         ),
       ),
     ),

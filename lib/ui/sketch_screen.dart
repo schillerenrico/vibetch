@@ -105,6 +105,9 @@ class _SketchScreenState extends State<SketchScreen> {
   /// Verschobene Fenster bleiben als Palette offen, bis man sie schließt.
   final _moved = <_Panel>{};
 
+  /// Offene Fenster, die mit der Werkzeugleiste unsichtbar geworden sind.
+  final _hidden = <_Panel>{};
+
   final _zoomLevels = MenuController();
 
   /// Läuft gerade ein Dateidialog?
@@ -287,7 +290,7 @@ class _SketchScreenState extends State<SketchScreen> {
     _tool = tool;
     _picking = false;
     _adjusting = false;
-    if (!_moved.contains(_Panel.tools)) _panels.remove(_Panel.tools);
+    if (_closesByItself(_Panel.tools)) _panels.remove(_Panel.tools);
   });
 
   void _startAdjusting({required bool enlarged}) => setState(() {
@@ -313,14 +316,21 @@ class _SketchScreenState extends State<SketchScreen> {
     }
   }
 
-  /// Mit der Leiste gehen auch alle Fenster zu, ohne ihre Knöpfe ließen sie sich
-  /// am Handy nicht mehr schließen.
+  /// Mit der Leiste verschwinden auch alle Fenster und kommen mit ihr an
+  /// derselben Stelle wieder.
   Future<void> _showToolbar(bool isVisible) async {
     setState(() {
       _isToolbarVisible = isVisible;
-      if (!isVisible) {
-        _panels.clear();
-        _moved.clear();
+      if (isVisible) {
+        // Ein inzwischen per Taste geöffnetes Fenster hat Vorrang.
+        if (_panels.any(_closesByItself)) {
+          _panels.removeWhere(
+            (panel) => _hidden.contains(panel) && !_moved.contains(panel),
+          );
+        }
+        _hidden.clear();
+      } else {
+        _hidden.addAll(_panels);
       }
     });
     if (!await saveToolbarVisible(isVisible)) {
@@ -329,17 +339,22 @@ class _SketchScreenState extends State<SketchScreen> {
   }
 
   void _toggle(_Panel panel) => setState(() {
-    if (!_panels.remove(panel)) {
+    // Jeder andere Menüpunkt löst die Pipette ab.
+    _picking = false;
+    // Unsichtbar holt die Taste es nur wieder hervor, wo es war.
+    final wasHidden = _hidden.contains(panel);
+    if (!_panels.remove(panel) || wasHidden) {
       _closeUnmoved();
       _panels.add(panel);
     }
-    // Jeder andere Menüpunkt löst die Pipette ab.
-    _picking = false;
-    _moved.remove(panel);
+    if (!_hidden.remove(panel)) _moved.remove(panel);
   });
 
-  void _closeUnmoved() =>
-      _panels.removeWhere((panel) => !_moved.contains(panel));
+  /// Nicht verschobene Fenster schließen sich, sobald es woanders weitergeht.
+  bool _closesByItself(_Panel panel) =>
+      !_moved.contains(panel) && !_hidden.contains(panel);
+
+  void _closeUnmoved() => _panels.removeWhere(_closesByItself);
 
   void _togglePipette() => setState(() {
     _picking = !_picking;
@@ -354,7 +369,7 @@ class _SketchScreenState extends State<SketchScreen> {
       _zoomLevels.close();
       return true;
     }
-    if (_panels.every(_moved.contains)) return false;
+    if (!_panels.any(_closesByItself)) return false;
     setState(_closeUnmoved);
     return true;
   }
@@ -566,6 +581,7 @@ class _SketchScreenState extends State<SketchScreen> {
     }),
     onMoved: () => _moved.add(panel),
     onTouched: () => _raise(panel),
+    isVisible: !_hidden.contains(panel),
     child: switch (panel) {
       _Panel.tools => _toolChoice(),
       _Panel.size => _sizeSlider(_sliderHeight(area)),

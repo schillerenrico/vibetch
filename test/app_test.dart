@@ -1284,7 +1284,7 @@ void main() {
     final show = find.byTooltip('Werkzeugleiste einblenden');
     final turn = find.byTooltip('Werkzeugleiste im Uhrzeigersinn versetzen');
     expect(tester.getRect(hide).right, tester.getRect(turn).left);
-    // Auch ein verschobenes Fenster geht mit zu.
+    // Auch ein verschobenes Fenster verschwindet mit.
     await tester.tap(find.byKey(const ValueKey('size-button')));
     await tester.pumpAndSettle();
     await dragPanel(tester, size, const Offset(-200, 0));
@@ -1321,6 +1321,65 @@ void main() {
     await tester.tap(show);
     await tester.pumpAndSettle();
     expect(tools, findsOneWidget);
+  });
+
+  testWidgets('Fenster kommen mit der Werkzeugleiste an ihren Platz zurück', (
+    tester,
+  ) async {
+    await start(tester);
+    final hide = find.byTooltip('Werkzeugleiste ausblenden');
+    final show = find.byTooltip('Werkzeugleiste einblenden');
+    final size = find.byKey(const ValueKey('size'));
+    final shade = find.byKey(const ValueKey('shade'));
+    final hardness = find.byKey(const ValueKey('hardness'));
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    // Zwei verschobene und ein nicht verschobenes Fenster.
+    await tap(find.byKey(const ValueKey('size-button')));
+    await dragPanel(tester, size, const Offset(-600, -100));
+    await tester.pumpAndSettle();
+    await tap(find.byKey(const ValueKey('color-button')));
+    await dragPanel(tester, shade, const Offset(-300, -200));
+    await tester.pumpAndSettle();
+    await tap(find.byKey(const ValueKey('hardness-button')));
+    final places = [
+      for (final panel in [size, shade, hardness]) tester.getRect(panel),
+    ];
+    for (var i = 0; i < 2; i++) {
+      await tap(hide);
+      for (final panel in [size, shade, hardness]) {
+        expect(panel, findsNothing);
+      }
+      // Dort, wo sie waren, wird gezeichnet, und davon schließt sich nichts.
+      final strokes = sketch(tester).strokeCount;
+      await tester.dragFrom(places[1].center, const Offset(60, 40));
+      await tester.pumpAndSettle();
+      expect(sketch(tester).strokeCount, strokes + 1);
+      await tap(show);
+      expect([
+        for (final panel in [size, shade, hardness]) tester.getRect(panel),
+      ], places);
+    }
+
+    // Die Taste holt ein Fenster hervor, die anderen folgen mit der Leiste.
+    await tap(hide);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(size), places[0]);
+    expect(shade, findsNothing);
+    await tap(show);
+    expect([
+      for (final panel in [size, shade, hardness]) tester.getRect(panel),
+    ], places);
+    // Verschoben bleibt verschoben, das andere schließt der Klick ins Bild.
+    await tester.tapAt(const Offset(300, 700));
+    await tester.pumpAndSettle();
+    expect(size, findsOneWidget);
+    expect(shade, findsOneWidget);
+    expect(hardness, findsNothing);
   });
 
   testWidgets('Einführung zeigt die Leiste auch, wenn sie ausgeblendet ist', (

@@ -61,7 +61,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: const VibetchApp(version: '1.4.0'),
+        child: const VibetchApp(version: '1.4.1'),
       ),
     );
     await tester.runAsync(
@@ -241,7 +241,7 @@ void main() {
           key: key,
           child: VibetchApp(
             key: UniqueKey(),
-            version: '1.4.0',
+            version: '1.4.1',
             showIntro: true,
             toolbarSide: ToolbarSide.standard,
           ),
@@ -270,7 +270,7 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: key,
-          child: VibetchApp(key: UniqueKey(), version: '1.4.0'),
+          child: VibetchApp(key: UniqueKey(), version: '1.4.1'),
         ),
       );
       await tester.pumpAndSettle();
@@ -306,7 +306,7 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: key,
-          child: VibetchApp(key: UniqueKey(), version: '1.4.0'),
+          child: VibetchApp(key: UniqueKey(), version: '1.4.1'),
         ),
       );
       await tester.pumpAndSettle();
@@ -350,7 +350,7 @@ void main() {
             key: key,
             child: VibetchApp(
               key: UniqueKey(),
-              version: '1.4.0',
+              version: '1.4.1',
               showIntro: true,
               toolbarSide: side,
             ),
@@ -380,7 +380,7 @@ void main() {
             key: key,
             child: VibetchApp(
               key: UniqueKey(),
-              version: '1.4.0',
+              version: '1.4.1',
               toolbarSide: side,
             ),
           ),
@@ -421,7 +421,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: VibetchApp(key: UniqueKey(), version: '1.4.0'),
+        child: VibetchApp(key: UniqueKey(), version: '1.4.1'),
       ),
     );
     await tester.pumpAndSettle();
