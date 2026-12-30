@@ -9,13 +9,13 @@ class Toast extends SnackBar {
   final String message;
   final bool isError;
 
-  /// Abstand nach unten, damit die Bedienung frei bleibt.
-  final double bottom;
+  /// Abstand zum Rand, damit die Bedienung frei bleibt.
+  final EdgeInsets inset;
   Toast(
     this.message, {
     super.key,
     this.isError = false,
-    this.bottom = 60,
+    this.inset = const EdgeInsets.fromLTRB(16, 8, 16, 60),
     super.animation,
   }) : super(content: Text(message));
 
@@ -26,7 +26,7 @@ class Toast extends SnackBar {
         message,
         key: key ?? fallbackKey,
         isError: isError,
-        bottom: bottom,
+        inset: inset,
         animation: newAnimation,
       );
 
@@ -58,7 +58,7 @@ class _ToastState extends State<SnackBar> {
       child: SlideTransition(
         position: _offset,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 8, 16, toast.bottom),
+          padding: toast.inset,
           child: Center(
             heightFactor: 1,
             child: Dismissible(

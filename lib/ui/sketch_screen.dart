@@ -37,6 +37,7 @@ class SketchScreen extends StatefulWidget {
 
   /// Rand der Werkzeugleiste beim Start.
   final ToolbarSide toolbarSide;
+  final bool toolbarVisible;
   const SketchScreen({
     super.key,
     required this.version,
@@ -44,6 +45,7 @@ class SketchScreen extends StatefulWidget {
     this.initialPath,
     this.showIntro = false,
     this.toolbarSide = ToolbarSide.right,
+    this.toolbarVisible = true,
   });
 
   @override
@@ -72,6 +74,10 @@ class _SketchScreenState extends State<SketchScreen> {
   late final AppLifecycleListener _lifecycle;
 
   late ToolbarSide _side = widget.toolbarSide;
+  late bool _isToolbarVisible = widget.toolbarVisible;
+
+  /// Die Einführung zeigt auf die Leiste, auch wenn sie sonst ausgeblendet ist.
+  late bool _isTouring = widget.showIntro;
   Tool _tool = Tool.brush;
   HSVColor _color = HSVColor.fromColor(const Color(0xFF52A932));
 
@@ -122,9 +128,10 @@ class _SketchScreenState extends State<SketchScreen> {
     super.initState();
     _view.show(_sketch.size);
     if (widget.showIntro) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
-        showTour(context, _tourKeys, _side);
+        await showTour(context, _tourKeys, _side);
+        if (mounted) setState(() => _isTouring = false);
       });
     }
     _lifecycle = AppLifecycleListener(onExitRequested: _exitRequested);
@@ -203,13 +210,25 @@ class _SketchScreenState extends State<SketchScreen> {
 
   void _toast(String message, {bool isError = false}) {
     if (!mounted) return;
+    // Auf schmalen Displays bleibt eine Leiste unten in der Ecke daneben frei.
+    final isBeside =
+        _isToolbarVisible &&
+        _side.isBottomCorner &&
+        MediaQuery.sizeOf(context).width < 600;
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
       ..showSnackBar(
         Toast(
           message,
           isError: isError,
-          bottom: _side == ToolbarSide.bottom ? _marginBelow : 60,
+          inset: EdgeInsets.fromLTRB(
+            isBeside && _side.isLeft ? 78 : 16,
+            8,
+            isBeside && _side.isRight ? 78 : 16,
+            _isToolbarVisible && _side == ToolbarSide.bottom
+                ? _marginBelow
+                : 60,
+          ),
         ),
       );
   }
@@ -281,13 +300,32 @@ class _SketchScreenState extends State<SketchScreen> {
     showSettingsDialog(
       context,
       toolbarSide: _side,
-      onToolbarSide: (side) async {
-        setState(() => _side = side);
-        if (!await saveToolbarSide(side)) {
-          _toast('Einstellung nicht gespeichert', isError: true);
-        }
-      },
+      onToolbarSide: _placeAt,
+      toolbarVisible: _isToolbarVisible,
+      onToolbarVisible: _showToolbar,
     );
+  }
+
+  Future<void> _placeAt(ToolbarSide side) async {
+    setState(() => _side = side);
+    if (!await saveToolbarSide(side)) {
+      _toast('Einstellung nicht gespeichert', isError: true);
+    }
+  }
+
+  /// Mit der Leiste gehen auch alle Fenster zu, ohne ihre Knöpfe ließen sie sich
+  /// am Handy nicht mehr schließen.
+  Future<void> _showToolbar(bool isVisible) async {
+    setState(() {
+      _isToolbarVisible = isVisible;
+      if (!isVisible) {
+        _panels.clear();
+        _moved.clear();
+      }
+    });
+    if (!await saveToolbarVisible(isVisible)) {
+      _toast('Einstellung nicht gespeichert', isError: true);
+    }
   }
 
   void _toggle(_Panel panel) => setState(() {
@@ -468,9 +506,32 @@ class _SketchScreenState extends State<SketchScreen> {
             ),
           ),
         ),
-        _placeToolbar(area),
+        if (_isToolbarVisible || _isTouring) _placeToolbar(area),
         Positioned(left: 10, bottom: 8, child: _history()),
         _placeZoom(area.width),
+        Positioned(
+          right: 10,
+          bottom: 8,
+          child: _dimBar(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                _quiet(
+                  visibilityIcon(_isToolbarVisible),
+                  _isToolbarVisible
+                      ? 'Werkzeugleiste ausblenden'
+                      : 'Werkzeugleiste einblenden',
+                  () => _showToolbar(!_isToolbarVisible),
+                ),
+                _quiet(
+                  toolbarIcon,
+                  'Werkzeugleiste im Uhrzeigersinn versetzen',
+                  _isToolbarVisible ? () => _placeAt(_side.next) : null,
+                ),
+              ],
+            ),
+          ),
+        ),
         for (final panel in _panels) _buildPanel(panel, area),
         if (_dropping)
           Positioned.fill(
@@ -511,11 +572,9 @@ class _SketchScreenState extends State<SketchScreen> {
       _Panel.hardness => _hardnessSlider(_sliderHeight(area)),
       _Panel.color => ColorPicker(
         color: _color,
-        // Neben einer seitlichen Leiste ist es auf Handys schmal.
-        width: math.min(350, area.width - (_side.isHorizontal ? 0 : 84)),
-        shadeHeight: _side.isHorizontal
-            ? (_panelSpace(area) - 68).clamp(80, 180)
-            : 180,
+        // Auf Handys schmal genug für den Platz neben einer seitlichen Leiste.
+        width: math.min(350, area.width - 84),
+        shadeHeight: (_panelSpace(area) - 68).clamp(80, 180),
         onChanged: (color) => setState(() => _color = color),
       ),
     },
@@ -529,7 +588,7 @@ class _SketchScreenState extends State<SketchScreen> {
       _buttonCount * (_buttonSize + _buttonGap) - _buttonGap + 2 * _barPadding;
   static const _barThickness = _buttonSize + 2 * _barPadding;
 
-  /// Höhe der Reihe ganz unten mit Rückgängig und Zoom.
+  /// Höhe der Reihe ganz unten mit Rückgängig, Zoom und dem Platz der Leiste.
   static const _bottomRow = 66.0;
 
   /// Platz, den die Werkzeugleiste oben oder unten samt Rand braucht.
@@ -538,65 +597,71 @@ class _SketchScreenState extends State<SketchScreen> {
 
   /// Auf niedrigen Displays rückt die Leiste am Seitenrand hoch, sonst läge sie
   /// auf der Reihe unten.
-  static double _lift(double height) => height < 340 ? _bottomRow : 0;
+  static double _lift(double height) => height < 390 ? _bottomRow : 0;
 
-  /// Mittig. Bliebe dabei auf schmalen Displays kein Platz für den Regler, dann
-  /// mittig zwischen den Knöpfen links und dem Rand.
+  /// Mittig zwischen den Knöpfen links und rechts, der Regler nimmt den Platz,
+  /// der bleibt.
   Widget _placeZoom(double width) {
-    // Platz der Knöpfe samt Abstand, Rand und Breite der Leiste ohne den Regler.
-    const left = 102.0, right = 10.0, rest = 118.0;
-    final centered = width - 2 * left - rest;
-    final isCentered = centered >= 44;
+    // Platz der Knöpfe samt Abstand und Breite der Leiste ohne den Regler.
+    const side = 102.0, rest = 118.0;
     return Positioned(
-      left: isCentered ? 0 : left,
-      right: isCentered ? 0 : right,
+      left: 0,
+      right: 0,
       bottom: 8,
       child: Align(
         heightFactor: 1,
         child: KeyedSubtree(
           key: _tourKeys[TourTarget.zoom],
-          child: _zoomBar(
-            math.min(116, isCentered ? centered : width - left - right - rest),
-          ),
+          child: _zoomBar((width - 2 * side - rest).clamp(0, 116)),
         ),
       ),
     );
   }
 
   Widget _placeToolbar(Size area) {
-    final bar = Center(
+    final bar = Align(
+      alignment: switch (_side) {
+        ToolbarSide.topLeft || ToolbarSide.topRight => Alignment.topCenter,
+        ToolbarSide.bottomLeft ||
+        ToolbarSide.bottomRight => Alignment.bottomCenter,
+        _ => Alignment.center,
+      },
       heightFactor: _side.isHorizontal ? 1 : null,
       child: KeyedSubtree(
         key: _tourKeys[TourTarget.tools],
         child: FittedBox(fit: BoxFit.scaleDown, child: _toolButtons()),
       ),
     );
-    return switch (_side) {
-      ToolbarSide.left || ToolbarSide.right => Positioned(
-        left: _side == ToolbarSide.left ? 10 : null,
-        right: _side == ToolbarSide.right ? 10 : null,
-        top: 0,
-        bottom: _lift(area.height),
-        child: bar,
-      ),
-      ToolbarSide.top => Positioned(left: 10, right: 10, top: 10, child: bar),
-      ToolbarSide.bottom => Positioned(
+    if (_side.isHorizontal) {
+      final isTop = _side == ToolbarSide.top;
+      return Positioned(
         left: 10,
         right: 10,
-        bottom: _bottomRow,
+        top: isTop ? 10 : null,
+        bottom: isTop ? null : _bottomRow,
         child: bar,
-      ),
-    };
+      );
+    }
+    final (top, bottom) = _barMargin(area);
+    return Positioned(
+      left: _side.isLeft ? 10 : null,
+      right: _side.isRight ? 10 : null,
+      top: top,
+      bottom: bottom,
+      child: bar,
+    );
   }
+
+  /// Was über und unter einer senkrechten Leiste mindestens frei bleibt.
+  (double, double) _barMargin(Size area) =>
+      _side.isTopCorner || _side.isBottomCorner
+      ? (10, _bottomRow)
+      : (0, _lift(area.height));
 
   /// Rand um das eingepasste Bild, dort ist Platz für die Bedienung.
   EdgeInsets _imageMargin(Size area) {
     final isNarrow = area.width < 600;
     return switch (_side) {
-      ToolbarSide.left || ToolbarSide.right => EdgeInsets.symmetric(
-        horizontal: isNarrow ? 12 : 72,
-        vertical: 52,
-      ),
       ToolbarSide.top => EdgeInsets.fromLTRB(
         isNarrow ? 12 : 24,
         _marginAbove,
@@ -609,24 +674,24 @@ class _SketchScreenState extends State<SketchScreen> {
         isNarrow ? 12 : 24,
         _marginBelow,
       ),
+      _ => EdgeInsets.symmetric(horizontal: isNarrow ? 12 : 72, vertical: 52),
     };
   }
 
-  /// Höhe, die über oder unter einer waagerechten Leiste für Fenster bleibt.
-  double _panelSpace(Size area) =>
-      area.height -
-      (_side == ToolbarSide.top ? _marginAbove + _bottomRow : _marginBelow);
+  /// Höhe, die für Fenster bleibt, wenn die Leiste oben sitzt. Dort ist es am
+  /// engsten; so sind die Fenster bei jeder Ausrichtung gleich groß.
+  static double _panelSpace(Size area) =>
+      area.height - _marginAbove - _bottomRow;
 
-  double _sliderHeight(Size area) => _side.isHorizontal
-      ? (_panelSpace(area) - 90).clamp(80, 150)
-      : (area.height * 0.45).clamp(80, 220);
+  static double _sliderHeight(Size area) =>
+      (_panelSpace(area) - 90).clamp(80, 150);
 
   /// Rückt die Vorschau aus der Mitte, wo dort das Fenster mit dem Regler läge.
   Offset _previewShift(Size area) {
     final isNarrow = area.width < 600;
     if (!_side.isHorizontal) {
       if (!isNarrow) return Offset.zero;
-      return Offset(_side == ToolbarSide.right ? -86 : 86, 0);
+      return Offset(_side.isRight ? -86 : 86, 0);
     }
     if (!isNarrow) return const Offset(225, 0);
     final panel = _sliderHeight(area) + 76;
@@ -639,24 +704,38 @@ class _SketchScreenState extends State<SketchScreen> {
   /// Neben dem Knopf mit der Nummer [index], zur Bildmitte hin. Reicht der
   /// Platz nicht für alle Knöpfe, sind sie verkleinert.
   Offset _besideButton(Size area, Size panel, int index) {
-    final length = _side.isHorizontal
-        ? area.width - 20
-        : area.height - _lift(area.height);
+    final (top, bottom) = _barMargin(area);
+    final length = math.min(
+      _barLength,
+      _side.isHorizontal ? area.width - 20 : area.height - top - bottom,
+    );
     final along =
         (index - (_buttonCount - 1) / 2) *
         (_buttonSize + _buttonGap) *
-        math.min(1, length / _barLength);
-    final x = (area.width - panel.width) / 2 + along;
-    final y = (length - panel.height) / 2 + along;
-    return switch (_side) {
-      ToolbarSide.left => Offset(78, y),
-      ToolbarSide.right => Offset(area.width - 78 - panel.width, y),
-      ToolbarSide.top => Offset(x, _marginAbove),
-      ToolbarSide.bottom => Offset(
-        x,
-        area.height - _marginBelow - panel.height,
-      ),
-    };
+        (length / _barLength);
+    if (_side.isHorizontal) {
+      final x = (area.width - panel.width) / 2 + along;
+      return Offset(
+        x.clamp(10, math.max(10, area.width - 10 - panel.width)),
+        _side == ToolbarSide.top
+            ? _marginAbove
+            : area.height - _marginBelow - panel.height,
+      );
+    }
+    final middle = _side.isTopCorner
+        ? top + length / 2
+        : _side.isBottomCorner
+        ? area.height - bottom - length / 2
+        : (area.height - bottom) / 2;
+    // Die Reihe unten bleibt frei.
+    final y = (middle + along - panel.height / 2).clamp(
+      10.0,
+      math.max(10.0, area.height - _bottomRow - panel.height),
+    );
+    return Offset(
+      _side.isLeft ? 78 : area.width - 78 - panel.width,
+      y.toDouble(),
+    );
   }
 
   Widget _bar({required Widget child, EdgeInsets? padding}) => Material(
@@ -687,7 +766,7 @@ class _SketchScreenState extends State<SketchScreen> {
   );
 
   /// Inhalt der Fenster für Größe und Härte. Ohne [onChanged] ist der Regler
-  /// ausgegraut, das Fenster lässt sich trotzdem verschieben.
+  /// ausgegraut, am Anfasser lässt sich das Fenster trotzdem verschieben.
   Widget _panelSlider(
     double height, {
     required Key key,

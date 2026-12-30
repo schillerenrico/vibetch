@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
-/// Kleines Fenster über der Zeichenfläche, das nichts sperrt und sich an jeder
-/// freien Stelle anfassen und verschieben lässt. Gehört in einen [Stack].
+/// Kleines Fenster über der Zeichenfläche, das nichts sperrt und sich nur am
+/// [PanelGrip] in seinem Inhalt verschieben lässt. Gehört in einen [Stack].
 class FloatingPanel extends StatefulWidget {
   /// Platz beim Öffnen, aus der Größe der Fläche und des Fensters.
   final Offset Function(Size area, Size panel) anchor;
@@ -42,30 +42,26 @@ class _FloatingPanelState extends State<FloatingPanel> {
     widget.onMoved?.call();
   }
 
+  void _move(DragUpdateDetails details) => setState(
+    () => _position = _area.globalToLocal(details.globalPosition) - _grip,
+  );
+
   @override
   Widget build(BuildContext context) => Positioned.fill(
     child: CustomSingleChildLayout(
       delegate: _PanelLayout(widget.anchor, _position),
       child: Listener(
         onPointerDown: (_) => widget.onTouched?.call(),
-        child: GestureDetector(
+        child: Material(
           key: _panel,
-          dragStartBehavior: DragStartBehavior.down,
-          onPanStart: _start,
-          onPanUpdate: (details) => setState(
-            () =>
-                _position = _area.globalToLocal(details.globalPosition) - _grip,
+          color: Palette.panel,
+          elevation: 8,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Palette.line),
           ),
-          child: Material(
-            color: Palette.panel,
-            elevation: 8,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: Palette.line),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: widget.child,
-          ),
+          clipBehavior: Clip.antiAlias,
+          child: widget.child,
         ),
       ),
     ),
@@ -94,23 +90,33 @@ class _PanelLayout extends SingleChildLayoutDelegate {
   bool shouldRelayout(_PanelLayout old) => true;
 }
 
-/// Zeigt, dass sich das Fenster verschieben lässt.
+/// Anfasser am linken Rand, nur hier lässt sich das Fenster verschieben.
 class PanelGrip extends StatelessWidget {
   const PanelGrip({super.key});
 
   @override
-  Widget build(BuildContext context) => MouseRegion(
-    cursor: SystemMouseCursors.move,
-    child: Padding(
-      padding: const EdgeInsets.all(8),
-      child: Container(
-        width: 4,
-        height: 28,
-        decoration: BoxDecoration(
-          color: Colors.white24,
-          borderRadius: BorderRadius.circular(2),
+  Widget build(BuildContext context) {
+    final panel = context.findAncestorStateOfType<_FloatingPanelState>();
+    return MouseRegion(
+      cursor: SystemMouseCursors.move,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onPanStart: panel?._start,
+        onPanUpdate: panel?._move,
+        child: Padding(
+          // Mit dem Finger braucht es mehr Fläche als den Strich.
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Container(
+            width: 4,
+            height: 28,
+            decoration: BoxDecoration(
+              color: Colors.white24,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

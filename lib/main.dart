@@ -27,6 +27,7 @@ Future<void> main(List<String> args) async {
       version: version,
       showIntro: await isIntroDue(version),
       toolbarSide: await loadToolbarSide(),
+      toolbarVisible: await loadToolbarVisible(),
       initialPath: args.firstOrNull,
     ),
   );
@@ -49,6 +50,7 @@ class VibetchApp extends StatelessWidget {
   /// Beginnt mit der Einführung.
   final bool showIntro;
   final ToolbarSide toolbarSide;
+  final bool toolbarVisible;
   final ImageFiles files;
   const VibetchApp({
     super.key,
@@ -56,6 +58,7 @@ class VibetchApp extends StatelessWidget {
     this.initialPath,
     this.showIntro = false,
     this.toolbarSide = ToolbarSide.right,
+    this.toolbarVisible = true,
     this.files = const ImageFiles(),
   });
 
@@ -70,6 +73,7 @@ class VibetchApp extends StatelessWidget {
       initialPath: initialPath,
       showIntro: showIntro,
       toolbarSide: toolbarSide,
+      toolbarVisible: toolbarVisible,
     ),
   );
 }

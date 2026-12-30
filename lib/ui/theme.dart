@@ -33,6 +33,13 @@ const sizeIcon = Icons.line_weight_rounded;
 const hardnessIcon = Icons.blur_circular_rounded;
 const settingsIcon = Icons.settings_outlined;
 
+/// Zeigt, ob die Werkzeugleiste gerade zu sehen ist.
+IconData visibilityIcon(bool isVisible) =>
+    isVisible ? Icons.visibility_outlined : Icons.visibility_off_outlined;
+
+/// Versetzt die Werkzeugleiste.
+const toolbarIcon = Icons.view_sidebar_outlined;
+
 /// Bedient man die App mit Maus und Tasten statt mit Fingern?
 bool get hasKeyboard => defaultTargetPlatform != TargetPlatform.android;
 

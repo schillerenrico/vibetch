@@ -80,7 +80,10 @@ List<Speech> _introduction() {
                 'Zoomen: Mausrad, Regler oder Klick auf die Prozentzahl',
               ),
               (Icons.filter_center_focus_rounded, 'Zurücksetzen: [Strg] + [0]'),
-              (settingsIcon, 'Werkzeugleiste verschieben: Zahnrad oben rechts'),
+              (
+                toolbarIcon,
+                'Werkzeugleiste ausblenden oder versetzen: unten rechts',
+              ),
             ]
           : const [
               (Icons.open_with_rounded, 'Verschieben: mit zwei Fingern ziehen'),
@@ -96,7 +99,10 @@ List<Speech> _introduction() {
                 Icons.filter_center_focus_rounded,
                 'Zurücksetzen: Knopf neben dem Regler',
               ),
-              (settingsIcon, 'Werkzeugleiste verschieben: Zahnrad oben rechts'),
+              (
+                toolbarIcon,
+                'Werkzeugleiste ausblenden oder versetzen: unten rechts',
+              ),
             ],
       closing: 'Probiers aus!',
     ),
@@ -216,7 +222,7 @@ class _TourState extends State<_Tour> with SingleTickerProviderStateMixin {
     // Oberkante der Werkzeugleiste, wenn sie unten sitzt.
     final bar = widget.side == ToolbarSide.bottom ? 124.0 : 0.0;
     // Links macht alles der Leiste Platz.
-    final indent = widget.side == ToolbarSide.left ? 62.0 : 0.0;
+    final indent = widget.side.isLeft ? 62.0 : 0.0;
     final isTools = speech.target == TourTarget.tools;
     // Oben bleiben die Leiste und darunter der Pfeil frei.
     final isBelowBar = isTools && widget.side == ToolbarSide.top;
@@ -236,8 +242,11 @@ class _TourState extends State<_Tour> with SingleTickerProviderStateMixin {
       return Padding(
         padding: EdgeInsets.fromLTRB(
           margin,
-          // Platz für den Pfeil nach oben links.
-          speech.target == TourTarget.menu ? 130 : (isBelowBar ? 196 : margin),
+          // Platz für den Pfeil nach oben.
+          speech.target == TourTarget.menu ||
+                  (isTools && widget.side.isTopCorner)
+              ? 130
+              : (isBelowBar ? 196 : margin),
           margin,
           low,
         ),
@@ -252,9 +261,7 @@ class _TourState extends State<_Tour> with SingleTickerProviderStateMixin {
                   // Rechts bleiben die Werkzeuge frei, wenn es um sie geht.
                   box.maxWidth -
                       margin -
-                      (isTools && widget.side == ToolbarSide.right
-                          ? 78
-                          : margin) -
+                      (isTools && widget.side.isRight ? 78 : margin) -
                       indent,
                   Alignment.bottomLeft,
                 ),
@@ -298,7 +305,13 @@ class _TourState extends State<_Tour> with SingleTickerProviderStateMixin {
             Alignment.bottomLeft,
           ),
         ),
-        if (!_isLast) Positioned(right: margin, bottom: low, child: _button()),
+        if (!_isLast)
+          Positioned(
+            // Neben einer Leiste unten rechts.
+            right: margin + (widget.side == ToolbarSide.bottomRight ? 62 : 0),
+            bottom: low,
+            child: _button(),
+          ),
       ],
     );
   }
@@ -336,26 +349,26 @@ class _TourState extends State<_Tour> with SingleTickerProviderStateMixin {
                 mainAxisSize: MainAxisSize.min,
                 spacing: small ? 7 : 10,
                 children: [
-                  Text(
-                    speech.title,
-                    // Schrift des Logos.
-                    style: TextStyle(
-                      fontFamily: 'CaveatBrush',
-                      fontSize: small ? 26 : 30,
-                      height: 1.25,
-                      color: Colors.white,
+                  Padding(
+                    padding: EdgeInsets.only(bottom: small ? 5 : 8),
+                    child: Text(
+                      speech.title,
+                      // Schrift des Logos.
+                      style: TextStyle(
+                        fontFamily: 'CaveatBrush',
+                        fontSize: small ? 26 : 30,
+                        height: 1.25,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                   if (speech.text case final text?) _rich(text, small),
                   for (final (icon, text) in speech.points)
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      // Das Symbol steht auch neben zwei Zeilen mittig.
                       spacing: 12,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 1),
-                          child: Icon(icon, size: 22, color: Palette.accent),
-                        ),
+                        Icon(icon, size: 22, color: Palette.accent),
                         Expanded(child: _rich(text, small)),
                       ],
                     ),

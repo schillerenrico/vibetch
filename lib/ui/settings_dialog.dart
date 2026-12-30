@@ -8,15 +8,29 @@ Future<void> showSettingsDialog(
   BuildContext context, {
   required ToolbarSide toolbarSide,
   required ValueChanged<ToolbarSide> onToolbarSide,
+  required bool toolbarVisible,
+  required ValueChanged<bool> onToolbarVisible,
 }) => showDialog(
   context: context,
-  builder: (_) => _SettingsDialog(toolbarSide, onToolbarSide),
+  builder: (_) => _SettingsDialog(
+    toolbarSide,
+    onToolbarSide,
+    toolbarVisible,
+    onToolbarVisible,
+  ),
 );
 
 class _SettingsDialog extends StatefulWidget {
   final ToolbarSide toolbarSide;
   final ValueChanged<ToolbarSide> onToolbarSide;
-  const _SettingsDialog(this.toolbarSide, this.onToolbarSide);
+  final bool toolbarVisible;
+  final ValueChanged<bool> onToolbarVisible;
+  const _SettingsDialog(
+    this.toolbarSide,
+    this.onToolbarSide,
+    this.toolbarVisible,
+    this.onToolbarVisible,
+  );
 
   @override
   State<_SettingsDialog> createState() => _SettingsDialogState();
@@ -24,6 +38,7 @@ class _SettingsDialog extends StatefulWidget {
 
 class _SettingsDialogState extends State<_SettingsDialog> {
   late ToolbarSide _side = widget.toolbarSide;
+  late bool _isVisible = widget.toolbarVisible;
 
   void _changeSide(ToolbarSide side) {
     setState(() => _side = side);
@@ -43,8 +58,12 @@ class _SettingsDialogState extends State<_SettingsDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const SizedBox(height: 12),
-            _groupTitle('Ansicht'),
-            _row('Ausrichtung der Werkzeugleiste', _sideChoice()),
+            Text('Werkzeugleiste', style: textStyle(16, weight: 700)),
+            const SizedBox(height: 10),
+            _row('Sichtbar', _visibleSwitch()),
+            const SizedBox(height: 8),
+            _row('Ausrichtung', _sideChoice()),
+            _hint(),
           ],
         ),
       ),
@@ -72,15 +91,10 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     ],
   );
 
-  Widget _groupTitle(String text) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: Text(text, style: textStyle(16, weight: 700, color: Colors.white)),
-  );
-
   /// Eine Einstellung: Text ganz links, Bedienelement ganz rechts.
   Widget _row(String label, Widget control) => MergeSemantics(
     child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 44),
+      constraints: const BoxConstraints(minHeight: 40),
       child: Row(
         children: [
           Expanded(
@@ -89,6 +103,59 @@ class _SettingsDialogState extends State<_SettingsDialog> {
           const SizedBox(width: 16),
           control,
         ],
+      ),
+    ),
+  );
+
+  /// Bricht um, bevor er unter die Auswahl reicht. Hochkant am Handy bliebe
+  /// dafür zu wenig Platz, dort nimmt er die ganze Breite.
+  Widget _hint() {
+    final isNarrow = MediaQuery.sizeOf(context).width < 600;
+    return Padding(
+      padding: EdgeInsets.only(top: isNarrow ? 14 : 8),
+      child: FractionallySizedBox(
+        alignment: Alignment.centerLeft,
+        widthFactor: isNarrow ? 1 : 0.6,
+        child: Text.rich(
+          TextSpan(
+            text: 'Beides kann auch über die Symbole ',
+            children: [
+              _symbol(visibilityIcon(_isVisible)),
+              const TextSpan(text: ' und '),
+              _symbol(toolbarIcon),
+              const TextSpan(text: ' unten rechts gesteuert werden.'),
+            ],
+          ),
+          style: textStyle(13, color: Palette.muted),
+        ),
+      ),
+    );
+  }
+
+  static WidgetSpan _symbol(IconData icon) => WidgetSpan(
+    alignment: PlaceholderAlignment.middle,
+    child: Icon(icon, size: 18, color: Palette.muted),
+  );
+
+  /// Schalter wie in Vibify.
+  Widget _visibleSwitch() => SizedBox(
+    height: 32,
+    child: FittedBox(
+      child: Switch(
+        key: const ValueKey('toolbar-visible'),
+        value: _isVisible,
+        onChanged: (value) {
+          setState(() => _isVisible = value);
+          widget.onToolbarVisible(value);
+        },
+        padding: EdgeInsets.zero,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        thumbColor: const WidgetStatePropertyAll(Colors.white),
+        // Ein Icon hält den Punkt auch ausgeschaltet groß.
+        thumbIcon: const WidgetStatePropertyAll(Icon(null)),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        activeTrackColor: Palette.accent,
+        inactiveTrackColor: const Color(0xFF4B535D),
       ),
     ),
   );
@@ -124,7 +191,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         ),
     ],
     child: Container(
-      width: 112,
+      width: 140,
       height: 40,
       padding: const EdgeInsets.only(left: 14, right: 8),
       decoration: BoxDecoration(

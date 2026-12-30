@@ -74,6 +74,17 @@ class TourArrowPainter extends CustomPainter {
               : _fromRight(at);
         }
         final isLeft = at.center.dx < size.width / 2;
+        final isNarrow = size.width < 600;
+        if (at.top < 110 && isNarrow) {
+          // In der Ecke zum obersten Knopf, darunter sitzt die Blase.
+          final side = isLeft ? 1.0 : -1.0;
+          final tip = Offset(isLeft ? at.right : at.left, at.top + 28);
+          return (
+            tip + Offset(side * 84, -34),
+            tip + Offset(side * 72, 2),
+            tip + Offset(side * 18, 0),
+          );
+        }
         if (at.top < 110) {
           // Darüber ist kein Platz, dann von der Seite.
           if (isLeft) return _fromRight(at);
@@ -87,7 +98,7 @@ class TourArrowPainter extends CustomPainter {
         final tip = at.topCenter - const Offset(0, 20);
         final side = isLeft ? 1.0 : -1.0;
         return (
-          tip + Offset(isLeft && size.width < 600 ? 42 : side * 66, -76),
+          tip + Offset(side * (isNarrow ? 42 : 66), -76),
           tip + Offset(side * -4, -68),
           tip,
         );

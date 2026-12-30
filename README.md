@@ -40,7 +40,7 @@ Unter Android landet das Ergebnis direkt in der Galerie, im Album „Vibetch“.
 
 Größe, Härte und Farbe öffnest du in der Werkzeugleiste, den Zoom stellst du unten ein. Beim Marker ist die Härte fest. Ein Klick auf die Prozentzahl bietet feste Zoomstufen an.
 
-Das Zahnrad oben rechts öffnet die Einstellungen. Dort legst du fest, ob die Werkzeugleiste links, rechts, oben oder unten sitzt.
+Das Zahnrad oben rechts öffnet die Einstellungen. Dort legst du fest, ob die Werkzeugleiste sichtbar ist und an welchem Rand oder in welcher Ecke sie sitzt. Schneller geht es mit den beiden Symbolen unten rechts: Eins blendet sie aus und wieder ein, das andere versetzt sie im Uhrzeigersinn um einen Platz.
 
 ## Bedienung
 

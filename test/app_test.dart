@@ -16,6 +16,7 @@ import 'package:vibetch/drawing/view_transform.dart';
 import 'package:vibetch/main.dart';
 import 'package:vibetch/services/image_files.dart';
 import 'package:vibetch/services/settings.dart';
+import 'package:vibetch/ui/floating_panel.dart';
 import 'package:vibetch/ui/sketch_canvas.dart';
 import 'package:vibetch/ui/theme.dart';
 import 'package:vibetch/ui/toast.dart';
@@ -54,6 +55,7 @@ void main() {
     WidgetTester tester, {
     bool showIntro = false,
     ToolbarSide side = ToolbarSide.right,
+    bool toolbarVisible = true,
   }) async {
     tester.view.physicalSize = const Size(1280, 860);
     tester.view.devicePixelRatio = 1;
@@ -65,6 +67,7 @@ void main() {
         files: files,
         showIntro: showIntro,
         toolbarSide: side,
+        toolbarVisible: toolbarVisible,
       ),
     );
     await tester.pumpAndSettle();
@@ -354,6 +357,56 @@ void main() {
     });
   }
 
+  Finder panelOf(Finder content) =>
+      find.ancestor(of: content, matching: find.byType(FloatingPanel));
+  Finder gripOf(Finder content) =>
+      find.descendant(of: panelOf(content), matching: find.byType(PanelGrip));
+
+  /// Verschiebt das Fenster um [content] an seinem Anfasser.
+  Future<void> dragPanel(WidgetTester tester, Finder content, Offset by) =>
+      tester.dragFrom(tester.getCenter(gripOf(content)), by);
+
+  testWidgets('Fenster lassen sich nur am Anfasser verschieben', (
+    tester,
+  ) async {
+    await start(tester);
+    for (final (button, content) in [
+      ('tool-button', find.byTooltip('Marker')),
+      ('size-button', find.byKey(const ValueKey('size'))),
+      ('hardness-button', find.byKey(const ValueKey('hardness'))),
+      ('color-button', find.byKey(const ValueKey('shade'))),
+    ]) {
+      await tester.tap(find.byKey(ValueKey(button)));
+      await tester.pumpAndSettle();
+      Rect panel() => tester.getRect(
+        find
+            .descendant(of: panelOf(content), matching: find.byType(Material))
+            .first,
+      );
+      final before = panel();
+      final grip = tester.getRect(gripOf(content));
+      // Rundherum am Rand und über das ganze Fenster verteilt, die Ecken sind
+      // abgerundet.
+      final inner = before.deflate(5);
+      for (var x = 0; x <= 6; x++) {
+        for (var y = 0; y <= 6; y++) {
+          final at =
+              inner.topLeft + Offset(inner.width * x / 6, inner.height * y / 6);
+          if (grip.contains(at)) continue;
+          await tester.dragFrom(at, const Offset(-80, -60));
+          await tester.pumpAndSettle();
+          expect(panel(), before, reason: '$button bei $at');
+        }
+      }
+      expect(sketch(tester).strokeCount, 0);
+      await dragPanel(tester, content, const Offset(-80, -60));
+      await tester.pumpAndSettle();
+      expect(panel(), before.shift(const Offset(-80, -60)));
+      await tester.tap(find.byKey(ValueKey(button)));
+      await tester.pumpAndSettle();
+    }
+  });
+
   testWidgets('neu geöffnete und angefasste Fenster liegen oben', (
     tester,
   ) async {
@@ -363,10 +416,7 @@ void main() {
     final marker = find.byTooltip('Marker');
     final shade = find.byKey(const ValueKey('shade'));
     // Nur verschoben bleibt er neben anderen Fenstern offen.
-    await tester.dragFrom(
-      tester.getRect(shade).centerLeft - const Offset(9, 0),
-      const Offset(0, -150),
-    );
+    await dragPanel(tester, shade, const Offset(0, -150));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('tool-button')));
     await tester.pumpAndSettle();
@@ -405,10 +455,7 @@ void main() {
       }
     }
     // Verschoben bleibt der Farbwähler, das Fenster daneben wechselt.
-    await tester.dragFrom(
-      tester.getRect(contents['color-button']!).centerLeft - const Offset(9, 0),
-      const Offset(-300, 0),
-    );
+    await dragPanel(tester, contents['color-button']!, const Offset(-300, 0));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('size-button')));
     await tester.pumpAndSettle();
@@ -593,6 +640,9 @@ void main() {
     final before = tester.getCenter(slider);
     await tester.dragFrom(before, const Offset(-200, -60));
     await tester.pumpAndSettle();
+    expect(tester.getCenter(slider), before);
+    await dragPanel(tester, slider, const Offset(-200, -60));
+    await tester.pumpAndSettle();
     expect(tester.getCenter(slider), before + const Offset(-200, -60));
     expect(find.text('0 %'), findsOneWidget);
     expect(opacity(), 0);
@@ -632,10 +682,7 @@ void main() {
     await tester.tap(button);
     await tester.pumpAndSettle();
     final before = tester.getCenter(marker);
-    await tester.dragFrom(
-      before + const Offset(-32, 0),
-      const Offset(-300, 100),
-    );
+    await dragPanel(tester, marker, const Offset(-300, 100));
     await tester.pumpAndSettle();
     expect(tester.getCenter(marker), before + const Offset(-300, 100));
     await tester.tap(find.byTooltip('Pinsel'));
@@ -698,8 +745,7 @@ void main() {
       // Herausgezogen bleibt er offen.
       await tester.tap(button);
       await tester.pumpAndSettle();
-      final grip = tester.getRect(shade).centerLeft - const Offset(9, 0);
-      await tester.dragFrom(grip, const Offset(-60, -150));
+      await dragPanel(tester, shade, const Offset(-60, -150));
       await tester.pumpAndSettle();
       await draw(tester);
       expect(shade, findsOneWidget);
@@ -1067,6 +1113,56 @@ void main() {
       }
     }
 
+    for (final size in const [
+      Size(1280, 860),
+      Size(740, 360),
+      Size(360, 740),
+    ]) {
+      testWidgets(
+        'Symbole stehen mittig neben ihrem Text: $size',
+        (tester) async {
+          quiet(tester);
+          await start(tester, showIntro: true);
+          tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          for (final count in const [7, 5]) {
+            await tester.tapAt(const Offset(5, 5));
+            await tester.pumpAndSettle();
+            final icons = find.descendant(
+              of: bubble,
+              matching: find.byType(Icon),
+            );
+            expect(icons, findsNWidgets(count));
+            for (final icon in icons.evaluate()) {
+              final row = find
+                  .ancestor(
+                    of: find.byElementPredicate((e) => e == icon),
+                    matching: find.byType(Row),
+                  )
+                  .first;
+              final text = find
+                  .descendant(
+                    of: find.descendant(
+                      of: row,
+                      matching: find.byType(Expanded),
+                    ),
+                    matching: find.byType(RichText),
+                  )
+                  .first;
+              expect(
+                tester.getCenter(find.byElementPredicate((e) => e == icon)).dy,
+                closeTo(tester.getCenter(text).dy, 0.5),
+              );
+            }
+          }
+        },
+        variant: const TargetPlatformVariant({
+          TargetPlatform.windows,
+          TargetPlatform.android,
+        }),
+      );
+    }
+
     testWidgets('Zurück-Taste beendet nur die Einführung', (tester) async {
       quiet(tester);
       await start(tester, showIntro: true);
@@ -1128,15 +1224,19 @@ void main() {
     expect(at('tool-button').dx, at('color-button').dx);
     final gear = find.byTooltip('Einstellungen');
     expect(tester.getCenter(gear).dx, greaterThan(1230));
-    for (final side in [
-      ToolbarSide.bottom,
-      ToolbarSide.left,
-      ToolbarSide.top,
-      ToolbarSide.right,
-    ]) {
+    for (final side in ToolbarSide.values.reversed) {
       await tester.tap(gear);
       await tester.pumpAndSettle();
-      expect(find.text('Ausrichtung der Werkzeugleiste'), findsOneWidget);
+      expect(find.text('Ausrichtung'), findsOneWidget);
+      final hint = tester.getRect(
+        find.textContaining('unten rechts gesteuert'),
+      );
+      final choice = tester.getRect(find.byKey(const ValueKey('toolbar-side')));
+      expect(
+        hint.top,
+        greaterThan(tester.getRect(find.text('Ausrichtung')).top),
+      );
+      expect(choice.left - hint.right, greaterThanOrEqualTo(24));
       await tester.tap(find.byKey(const ValueKey('toolbar-side')));
       await tester.pumpAndSettle();
       await tester.tap(find.text(side.label).last);
@@ -1144,15 +1244,19 @@ void main() {
       // Gilt sofort, noch bei offenem Fenster.
       final first = at('tool-button'), last = at('color-button');
       final middle = (first + last) / 2;
+      if (side.isLeft) expect(middle.dx, lessThan(60));
+      if (side.isRight) expect(middle.dx, greaterThan(1220));
       switch (side) {
-        case ToolbarSide.left:
-          expect(middle.dx, lessThan(60));
-        case ToolbarSide.right:
-          expect(middle.dx, greaterThan(1220));
+        case ToolbarSide.left || ToolbarSide.right:
+          expect(middle.dy, 56 + (860 - 56) / 2);
         case ToolbarSide.top:
           expect(middle.dy, inExclusiveRange(56, 120));
         case ToolbarSide.bottom:
           expect(middle.dy, inExclusiveRange(740, 800));
+        case ToolbarSide.topLeft || ToolbarSide.topRight:
+          expect(first.dy, inExclusiveRange(56, 120));
+        case ToolbarSide.bottomLeft || ToolbarSide.bottomRight:
+          expect(last.dy, inExclusiveRange(740, 800));
       }
       if (side.isHorizontal) {
         expect(first.dy, last.dy);
@@ -1169,12 +1273,144 @@ void main() {
     }
   });
 
+  testWidgets('Werkzeugleiste aus- und einblenden, auch in den Einstellungen', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await start(tester);
+    final tools = find.byKey(const ValueKey('tool-button'));
+    final size = find.byKey(const ValueKey('size'));
+    final hide = find.byTooltip('Werkzeugleiste ausblenden');
+    final show = find.byTooltip('Werkzeugleiste einblenden');
+    final turn = find.byTooltip('Werkzeugleiste im Uhrzeigersinn versetzen');
+    expect(tester.getRect(hide).right, tester.getRect(turn).left);
+    // Auch ein verschobenes Fenster geht mit zu.
+    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.pumpAndSettle();
+    await dragPanel(tester, size, const Offset(-200, 0));
+    await tester.pumpAndSettle();
+    final before = view(tester).center;
+    final at = tester.getCenter(hide);
+    expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
+    await tester.tap(hide);
+    await tester.pumpAndSettle();
+    expect(tools, findsNothing);
+    expect(size, findsNothing);
+    expect(view(tester).center, before);
+    expect(await loadToolbarVisible(), isFalse);
+    await tester.tap(turn);
+    await tester.pumpAndSettle();
+    expect(await loadToolbarSide(), ToolbarSide.standard);
+    expect(tester.getCenter(show), at);
+    expect(find.byIcon(Icons.visibility_off_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.visibility_outlined), findsNothing);
+
+    final toggle = find.byKey(const ValueKey('toolbar-visible'));
+    await tester.tap(find.byTooltip('Einstellungen'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tools, findsOneWidget);
+    expect(await loadToolbarVisible(), isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tools, findsNothing);
+    await tester.tap(find.byTooltip('Schließen'));
+    await tester.pumpAndSettle();
+    await tester.tap(show);
+    await tester.pumpAndSettle();
+    expect(tools, findsOneWidget);
+  });
+
+  testWidgets('Einführung zeigt die Leiste auch, wenn sie ausgeblendet ist', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await start(tester, showIntro: true, toolbarVisible: false);
+    final tools = find.byKey(const ValueKey('tool-button'));
+    expect(tools, findsOneWidget);
+    await tester.tap(find.text('Überspringen'));
+    await tester.pumpAndSettle();
+    expect(tools, findsNothing);
+  });
+
+  testWidgets('Knopf unten rechts versetzt die Leiste im Uhrzeigersinn', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await start(tester, side: ToolbarSide.left);
+    final button = find.byTooltip('Werkzeugleiste im Uhrzeigersinn versetzen');
+    final corner = tester.getCenter(button);
+    expect(corner.dx, greaterThan(1230));
+    expect(corner.dy, greaterThan(810));
+    Offset middle() =>
+        (tester.getCenter(find.byKey(const ValueKey('tool-button'))) +
+            tester.getCenter(find.byKey(const ValueKey('color-button')))) /
+        2;
+    const center = Offset(640, 458);
+    for (final side in const [
+      ToolbarSide.topLeft,
+      ToolbarSide.top,
+      ToolbarSide.topRight,
+      ToolbarSide.right,
+      ToolbarSide.bottomRight,
+      ToolbarSide.bottom,
+      ToolbarSide.bottomLeft,
+      ToolbarSide.left,
+    ]) {
+      final before = middle() - center;
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      final after = middle() - center;
+      // Am Bildschirm zeigt y nach unten, rechtsherum ist deshalb positiv.
+      expect(before.dx * after.dy - before.dy * after.dx, greaterThan(0));
+      expect(await loadToolbarSide(), side);
+      expect(tester.getCenter(button), corner);
+    }
+  });
+
   for (final size in const [
     Size(1280, 860),
     Size(740, 360),
     Size(411, 890),
     Size(360, 640),
   ]) {
+    testWidgets('Fenster sind bei jeder Ausrichtung gleich groß: $size', (
+      tester,
+    ) async {
+      await start(tester);
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      for (final (button, content) in [
+        ('tool-button', find.byTooltip('Marker')),
+        ('size-button', find.byKey(const ValueKey('size'))),
+        ('hardness-button', find.byKey(const ValueKey('hardness'))),
+        ('color-button', find.byKey(const ValueKey('shade'))),
+      ]) {
+        await tester.tap(find.byKey(ValueKey(button)));
+        await tester.pumpAndSettle();
+        final sizes = <Size>{};
+        for (var i = 0; i < ToolbarSide.values.length; i++) {
+          final panel = find
+              .descendant(of: panelOf(content), matching: find.byType(Material))
+              .first;
+          sizes.add(tester.getSize(panel));
+          final at = tester.getRect(panel);
+          expect(at.left, greaterThanOrEqualTo(6));
+          expect(size.width - at.right, greaterThanOrEqualTo(6));
+          await tester.tap(
+            find.byTooltip('Werkzeugleiste im Uhrzeigersinn versetzen'),
+          );
+          await tester.pumpAndSettle();
+        }
+        expect(sizes, hasLength(1), reason: button);
+        await tester.tap(find.byKey(ValueKey(button)));
+        await tester.pumpAndSettle();
+      }
+    });
     for (final side in ToolbarSide.values) {
       testWidgets('nichts überdeckt sich: $size ${side.name}', (tester) async {
         await start(tester, side: side);
@@ -1187,6 +1423,9 @@ void main() {
           key(
             'zoom-menu',
           ).expandToInclude(rect(find.byTooltip('Arbeitsfläche zurücksetzen'))),
+          rect(find.byTooltip('Werkzeugleiste ausblenden')).expandToInclude(
+            rect(find.byTooltip('Werkzeugleiste im Uhrzeigersinn versetzen')),
+          ),
         ];
         final zoomBar = Rect.fromLTRB(
           row[1].left - 14,
@@ -1194,19 +1433,14 @@ void main() {
           row[1].right + 6,
           row[1].bottom,
         );
-        // Auf schmalen Displays mittig zwischen Knöpfen und Rand.
-        expect(
-          zoomBar.center.dx,
-          closeTo(
-            size.width < 366 ? (102 + size.width - 10) / 2 : size.width / 2,
-            0.5,
-          ),
-        );
+        expect(zoomBar.center.dx, closeTo(size.width / 2, 0.5));
         expect(zoomBar.left - row[0].right, greaterThanOrEqualTo(8));
-        expect(size.width - zoomBar.right, greaterThanOrEqualTo(9.9));
+        expect(row[2].left - zoomBar.right, greaterThanOrEqualTo(8));
+        expect(size.width - row[2].right, greaterThanOrEqualTo(10));
         final toolbar = key('tool-button').expandToInclude(key('color-button'));
         expect(toolbar.overlaps(zoomBar), isFalse);
         expect(toolbar.overlaps(row[0]), isFalse);
+        expect(toolbar.overlaps(row[2]), isFalse);
         for (final (button, content) in const [
           ('tool-button', null),
           ('size-button', 'size'),
@@ -1222,6 +1456,8 @@ void main() {
           );
           expect(panel.overlaps(toolbar), isFalse, reason: button);
           expect(panel.overlaps(zoomBar), isFalse, reason: button);
+          expect(panel.overlaps(row[0]), isFalse, reason: button);
+          expect(panel.overlaps(row[2]), isFalse, reason: button);
           expect((Offset.zero & size).expandToInclude(panel).size, size);
         }
         expect(tester.takeException(), isNull);
