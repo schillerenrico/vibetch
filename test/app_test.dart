@@ -93,7 +93,53 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('Name steht mittig, Öffnen links, Speichern rechts', (
+  Future<void> tapMenu(WidgetTester tester, String label) async {
+    await tester.tap(find.byTooltip('Menü'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label));
+  }
+
+  testWidgets('Menü öffnet, speichert und schließt sich', (tester) async {
+    await start(tester);
+    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Menü'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('size')), findsNothing);
+    expect(find.text('Bild öffnen'), findsOneWidget);
+    await tester.tapAt(const Offset(900, 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Speichern'), findsNothing);
+    expect(sketch(tester).strokeCount, 0);
+
+    await draw(tester);
+    await tapMenu(tester, 'Speichern');
+    await settleImages(tester);
+    expect(files.saved, hasLength(1));
+    expect(find.text('Speichern'), findsNothing);
+    // Die Tasten gelten danach weiter.
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await tester.pumpAndSettle();
+    expect(canvas(tester).tool, Tool.marker);
+
+    // Die Zurück-Taste schließt erst nur das Menü, ohne Rückfrage.
+    await draw(tester);
+    await tester.tap(find.byTooltip('Menü'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Speichern'), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('ein Strich vom linken Rand öffnet kein Menü', (tester) async {
+    await start(tester);
+    await tester.dragFrom(const Offset(3, 400), const Offset(400, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Bild öffnen'), findsNothing);
+  });
+
+  testWidgets('Name steht mittig, Menü links, Einstellungen rechts', (
     tester,
   ) async {
     await start(tester);
@@ -102,8 +148,10 @@ void main() {
     final name = tester.getRect(find.text('Vibetch'));
     expect((logo.left + name.right) / 2, closeTo(640, 1));
     expect(find.bySemanticsLabel(RegExp(r'v0\.1\.0')), findsOneWidget);
-    expect(tester.getCenter(find.byTooltip('Bild öffnen')).dx, lessThan(60));
-    expect(tester.getCenter(find.byTooltip('Speichern')).dx, greaterThan(1220));
+    expect(tester.getCenter(find.byTooltip('Menü')).dx, lessThan(60));
+    final gear = tester.getCenter(find.byTooltip('Einstellungen'));
+    expect(gear.dx, greaterThan(1220));
+    expect(gear.dy, lessThan(56));
   });
 
   testWidgets('Zeichnen, Rückgängig und Wiederholen', (tester) async {
@@ -375,7 +423,7 @@ void main() {
     tester,
   ) async {
     await start(tester);
-    await tester.tap(find.byTooltip('Bild öffnen'));
+    await tapMenu(tester, 'Bild öffnen');
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('pipette-button')));
     await tester.pumpAndSettle();
@@ -672,7 +720,7 @@ void main() {
     tester,
   ) async {
     await start(tester);
-    await tester.tap(find.byTooltip('Bild öffnen'));
+    await tapMenu(tester, 'Bild öffnen');
     await tester.pumpAndSettle();
     expect(sketch(tester).size, const Size(400, 300));
     final tools = find.byKey(const ValueKey('tool-button'));
@@ -810,7 +858,7 @@ void main() {
   ) async {
     await start(tester);
     await draw(tester);
-    await tester.tap(find.byTooltip('Bild öffnen'));
+    await tapMenu(tester, 'Bild öffnen');
     await tester.pumpAndSettle();
     expect(files.opened, 0);
     expect(find.text('Zeichnung nicht gespeichert'), findsOneWidget);
@@ -992,7 +1040,7 @@ void main() {
           await tester.pumpAndSettle();
           final zoom = find.byKey(const ValueKey('zoom'));
           final color = find.byKey(const ValueKey('color-button'));
-          for (final target in [find.byTooltip('Bild öffnen'), color, zoom]) {
+          for (final target in [find.byTooltip('Menü'), color, zoom]) {
             var at = tester.getRect(target);
             if (target == color) {
               // Die ganze Leiste, auch Vibi steht nicht darauf.
@@ -1036,7 +1084,11 @@ void main() {
     await draw(tester);
     final button = find.byTooltip('Arbeitsfläche zurücksetzen (Strg+0)');
     double x(String tooltip) => tester.getCenter(find.byTooltip(tooltip)).dx;
-    expect(tester.getCenter(button).dx, lessThan(x('Rückgängig (Strg+Z)')));
+    // Rechts neben dem Regler.
+    final gap =
+        tester.getRect(button).left -
+        tester.getRect(find.byKey(const ValueKey('zoom'))).right;
+    expect(gap, inInclusiveRange(8, 12));
     expect(x('Rückgängig (Strg+Z)'), lessThan(x('Wiederholen (Strg+Y)')));
     final center = view(tester).center;
     Future<void> control(LogicalKeyboardKey key) async {
@@ -1076,7 +1128,6 @@ void main() {
     expect(at('tool-button').dx, at('color-button').dx);
     final gear = find.byTooltip('Einstellungen');
     expect(tester.getCenter(gear).dx, greaterThan(1230));
-    expect(tester.getCenter(gear).dy, at('zoom').dy);
     for (final side in [
       ToolbarSide.bottom,
       ToolbarSide.left,
@@ -1133,28 +1184,29 @@ void main() {
         Rect key(String key) => rect(find.byKey(ValueKey(key)));
         final row = [
           rect(find.byTooltip('Wiederholen')),
-          key('zoom-menu').expandToInclude(key('zoom')),
-          rect(find.byTooltip('Einstellungen')),
+          key(
+            'zoom-menu',
+          ).expandToInclude(rect(find.byTooltip('Arbeitsfläche zurücksetzen'))),
         ];
         final zoomBar = Rect.fromLTRB(
           row[1].left - 14,
           row[1].top,
-          row[1].right + 22,
+          row[1].right + 6,
           row[1].bottom,
         );
-        // Auf schmalen Displays mittig zwischen den Knöpfen.
+        // Auf schmalen Displays mittig zwischen Knöpfen und Rand.
         expect(
           zoomBar.center.dx,
           closeTo(
-            size.width < 448 ? (150 + size.width - 58) / 2 : size.width / 2,
+            size.width < 366 ? (102 + size.width - 10) / 2 : size.width / 2,
             0.5,
           ),
         );
         expect(zoomBar.left - row[0].right, greaterThanOrEqualTo(8));
-        expect(row[2].left - zoomBar.right, greaterThanOrEqualTo(8));
+        expect(size.width - zoomBar.right, greaterThanOrEqualTo(9.9));
         final toolbar = key('tool-button').expandToInclude(key('color-button'));
         expect(toolbar.overlaps(zoomBar), isFalse);
-        expect(toolbar.overlaps(row[2]), isFalse);
+        expect(toolbar.overlaps(row[0]), isFalse);
         for (final (button, content) in const [
           ('tool-button', null),
           ('size-button', 'size'),

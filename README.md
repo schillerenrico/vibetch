@@ -25,7 +25,7 @@ Für ein Update installierst du einfach die neue Version darüber.
 
 ## Öffnen und speichern
 
-Oben links öffnest du ein Bild, oben rechts speicherst du es. Unter Windows kannst du Bilder auch ins Fenster ziehen. Ohne Bild zeichnest du auf einer weißen Fläche.
+Im Menü oben links öffnest und speicherst du Bilder. Unter Windows kannst du Bilder auch ins Fenster ziehen. Ohne Bild zeichnest du auf einer weißen Fläche.
 
 Unter Android findest du Vibetch auch in der Galerie, wenn du bei einem Bild *Bearbeiten mit* oder *Öffnen mit* wählst.
 
@@ -40,7 +40,7 @@ Unter Android landet das Ergebnis direkt in der Galerie, im Album „Vibetch“.
 
 Größe, Härte und Farbe öffnest du in der Werkzeugleiste, den Zoom stellst du unten ein. Beim Marker ist die Härte fest. Ein Klick auf die Prozentzahl bietet feste Zoomstufen an.
 
-Das Zahnrad unten rechts öffnet die Einstellungen. Dort legst du fest, ob die Werkzeugleiste links, rechts, oben oder unten sitzt.
+Das Zahnrad oben rechts öffnet die Einstellungen. Dort legst du fest, ob die Werkzeugleiste links, rechts, oben oder unten sitzt.
 
 ## Bedienung
 
@@ -51,7 +51,7 @@ Das Zahnrad unten rechts öffnet die Einstellungen. Dort legst du fest, ob die W
 | **Zoomen** | zwei Finger | Rad oder Regler unten |
 | **Ansicht drehen** | zwei Finger | Strg oder Umschalt + rechte Taste, Umschalt + Rad |
 
-Gedreht wird nur die Ansicht, nicht das gespeicherte Bild. Der Knopf ganz unten links stellt sie wieder gerade, auf 100 % und in die Mitte.
+Gedreht wird nur die Ansicht, nicht das gespeicherte Bild. Der Knopf neben dem Zoomregler stellt sie wieder gerade, auf 100 % und in die Mitte.
 
 Tasten am PC: **B** Pinsel, **F** Formpinsel, **M** Marker, **S** Größe, **H** Härte, **I** Pipette, **C** Farbe, **Strg+O** öffnen, **Strg+S** speichern, **Strg+Z** rückgängig, **Strg+Y** wiederholen, **Strg+0** Arbeitsfläche zurücksetzen.
 

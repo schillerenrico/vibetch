@@ -2,20 +2,21 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
-/// Kopf mit Logo, Name und Version in der Mitte, links Öffnen, rechts Speichern.
+/// Kopf wie in Vibist: Logo, Name und Version in der Mitte, links das Menü,
+/// rechts die Einstellungen.
 class Header extends StatelessWidget {
   final String version;
-  final VoidCallback? onOpen;
-  final VoidCallback? onSave;
+  final VoidCallback onMenu;
+  final VoidCallback onSettings;
 
-  /// Am Knopf zum Öffnen, darauf zeigt die Einführung.
-  final Key? openKey;
+  /// Am Menüknopf, darauf zeigt die Einführung.
+  final Key? menuKey;
   const Header({
     super.key,
     required this.version,
-    required this.onOpen,
-    required this.onSave,
-    this.openKey,
+    required this.onMenu,
+    required this.onSettings,
+    this.menuKey,
   });
 
   @override
@@ -29,27 +30,19 @@ class Header extends StatelessWidget {
         Positioned(
           left: 6,
           child: KeyedSubtree(
-            key: openKey,
-            child: _button(
-              Icons.folder_open_rounded,
-              withKey('Bild öffnen', 'Strg+O'),
-              onOpen,
-            ),
+            key: menuKey,
+            child: _button(Icons.menu_rounded, 'Menü', onMenu),
           ),
         ),
         Positioned(
           right: 6,
-          child: _button(
-            Icons.save_rounded,
-            withKey('Speichern', 'Strg+S'),
-            onSave,
-          ),
+          child: _button(settingsIcon, 'Einstellungen', onSettings),
         ),
       ],
     ),
   );
 
-  Widget _button(IconData icon, String label, VoidCallback? onPressed) =>
+  Widget _button(IconData icon, String label, VoidCallback onPressed) =>
       IconButton(
         onPressed: onPressed,
         tooltip: label,

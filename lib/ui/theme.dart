@@ -15,6 +15,12 @@ abstract final class Palette {
   /// Blau aus dem Logo.
   static const accent = Color(0xFF25A7FF);
   static const red = Color(0xFFFF3B3B);
+
+  /// Meldungen heben sich von Oberfläche und Bild ab, Fehler in Rot.
+  static const toast = Color(0xFF1763A6);
+  static const toastLine = Color(0xFF3B8BD0);
+  static const toastError = Color(0xFFA62B2B);
+  static const toastErrorLine = Color(0xFFD05A5A);
 }
 
 const toolIcons = {
@@ -25,6 +31,7 @@ const toolIcons = {
 
 const sizeIcon = Icons.line_weight_rounded;
 const hardnessIcon = Icons.blur_circular_rounded;
+const settingsIcon = Icons.settings_outlined;
 
 /// Bedient man die App mit Maus und Tasten statt mit Fingern?
 bool get hasKeyboard => defaultTargetPlatform != TargetPlatform.android;

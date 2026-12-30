@@ -14,6 +14,7 @@ import '../services/settings.dart';
 import 'color_picker.dart';
 import 'floating_panel.dart';
 import 'header.dart';
+import 'menu_drawer.dart';
 import 'save_dialog.dart';
 import 'settings_dialog.dart';
 import 'sketch_canvas.dart';
@@ -65,6 +66,7 @@ class _SketchScreenState extends State<SketchScreen> {
     for (final target in TourTarget.values) target: GlobalKey(),
   };
 
+  final _scaffold = GlobalKey<ScaffoldState>();
   final _sketch = Sketch.blank();
   final _view = ViewTransform();
   late final AppLifecycleListener _lifecycle;
@@ -166,7 +168,9 @@ class _SketchScreenState extends State<SketchScreen> {
 
   /// Zurück-Taste von Android bei ungespeicherten Strichen.
   void _backPressed(bool didPop, Object? _) {
-    if (!didPop) _guard(SystemNavigator.pop);
+    if (didPop) return;
+    if (_scaffold.currentState!.isDrawerOpen) return _closeMenu();
+    _guard(SystemNavigator.pop);
   }
 
   /// Führt [next] aus, bei ungespeicherten Strichen erst nach Rückfrage.
@@ -219,8 +223,17 @@ class _SketchScreenState extends State<SketchScreen> {
     });
   }
 
-  void _open() =>
-      _guard(() => _run(() async => _show(await widget.files.open())));
+  void _openMenu() {
+    setState(_closeUnmoved);
+    _scaffold.currentState!.openDrawer();
+  }
+
+  void _closeMenu() => _scaffold.currentState?.closeDrawer();
+
+  void _open() {
+    _closeMenu();
+    _guard(() => _run(() async => _show(await widget.files.open())));
+  }
 
   void _drop(DropDoneDetails details) {
     final file = details.files.where(ImageFiles.isImage).firstOrNull;
@@ -233,6 +246,7 @@ class _SketchScreenState extends State<SketchScreen> {
 
   /// Liefert, ob gespeichert wurde.
   Future<bool> _save() async {
+    _closeMenu();
     var saved = false;
     await _run(() async {
       final top = _sketch.top;
@@ -381,6 +395,13 @@ class _SketchScreenState extends State<SketchScreen> {
     child: Focus(
       autofocus: true,
       child: Scaffold(
+        key: _scaffold,
+        drawer: MenuDrawer(
+          onOpen: _busy ? null : _open,
+          onSave: _busy ? null : _save,
+        ),
+        // Ein Strich vom linken Rand aus soll zeichnen, nicht das Menü öffnen.
+        drawerEnableOpenDragGesture: false,
         body: DropTarget(
           onDragEntered: (_) => setState(() => _dropping = true),
           onDragExited: (_) => setState(() => _dropping = false),
@@ -393,9 +414,9 @@ class _SketchScreenState extends State<SketchScreen> {
               children: [
                 Header(
                   version: widget.version,
-                  openKey: _tourKeys[TourTarget.open],
-                  onOpen: _busy ? null : _open,
-                  onSave: _busy ? null : _save,
+                  menuKey: _tourKeys[TourTarget.menu],
+                  onMenu: _openMenu,
+                  onSettings: _openSettings,
                 ),
                 Expanded(child: LayoutBuilder(builder: _buildArea)),
               ],
@@ -448,37 +469,8 @@ class _SketchScreenState extends State<SketchScreen> {
           ),
         ),
         _placeToolbar(area),
-        Positioned(
-          left: 10,
-          bottom: 8,
-          child: Row(
-            spacing: 8,
-            children: [
-              _dimBar(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: _quiet(
-                  Icons.filter_center_focus_rounded,
-                  withKey('Arbeitsfläche zurücksetzen', 'Strg+0'),
-                  _view.reset,
-                ),
-              ),
-              _history(),
-            ],
-          ),
-        ),
+        Positioned(left: 10, bottom: 8, child: _history()),
         _placeZoom(area.width),
-        Positioned(
-          right: 10,
-          bottom: 8,
-          child: _dimBar(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: _quiet(
-              Icons.settings_rounded,
-              'Einstellungen',
-              _openSettings,
-            ),
-          ),
-        ),
         for (final panel in _panels) _buildPanel(panel, area),
         if (_dropping)
           Positioned.fill(
@@ -537,7 +529,7 @@ class _SketchScreenState extends State<SketchScreen> {
       _buttonCount * (_buttonSize + _buttonGap) - _buttonGap + 2 * _barPadding;
   static const _barThickness = _buttonSize + 2 * _barPadding;
 
-  /// Höhe der Reihe ganz unten mit Rückgängig, Zoom und Einstellungen.
+  /// Höhe der Reihe ganz unten mit Rückgängig und Zoom.
   static const _bottomRow = 66.0;
 
   /// Platz, den die Werkzeugleiste oben oder unten samt Rand braucht.
@@ -549,11 +541,11 @@ class _SketchScreenState extends State<SketchScreen> {
   static double _lift(double height) => height < 340 ? _bottomRow : 0;
 
   /// Mittig. Bliebe dabei auf schmalen Displays kein Platz für den Regler, dann
-  /// mittig zwischen den Knöpfen links und rechts.
+  /// mittig zwischen den Knöpfen links und dem Rand.
   Widget _placeZoom(double width) {
-    // Platz der Knöpfe samt Rand und Breite der Zoomleiste ohne den Regler.
-    const left = 150.0, right = 58.0, gap = 8.0, rest = 88.0;
-    final centered = width - 2 * (left + gap) - rest;
+    // Platz der Knöpfe samt Abstand, Rand und Breite der Leiste ohne den Regler.
+    const left = 102.0, right = 10.0, rest = 118.0;
+    final centered = width - 2 * left - rest;
     final isCentered = centered >= 44;
     return Positioned(
       left: isCentered ? 0 : left,
@@ -564,10 +556,7 @@ class _SketchScreenState extends State<SketchScreen> {
         child: KeyedSubtree(
           key: _tourKeys[TourTarget.zoom],
           child: _zoomBar(
-            math.min(
-              116,
-              isCentered ? centered : width - left - right - 2 * gap - rest,
-            ),
+            math.min(116, isCentered ? centered : width - left - right - rest),
           ),
         ),
       ),
@@ -897,7 +886,7 @@ class _SketchScreenState extends State<SketchScreen> {
   Widget _zoomBar(double sliderWidth) => ListenableBuilder(
     listenable: _view,
     builder: (context, _) => _dimBar(
-      padding: const EdgeInsets.only(left: 14, right: 22),
+      padding: const EdgeInsets.only(left: 14, right: 6),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -908,6 +897,12 @@ class _SketchScreenState extends State<SketchScreen> {
             width: sliderWidth,
             value: _view.level,
             onChanged: (value) => _view.level = value,
+          ),
+          const SizedBox(width: 10),
+          _quiet(
+            Icons.filter_center_focus_rounded,
+            withKey('Arbeitsfläche zurücksetzen', 'Strg+0'),
+            _view.reset,
           ),
         ],
       ),

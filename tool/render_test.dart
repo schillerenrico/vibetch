@@ -61,7 +61,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: const VibetchApp(version: '1.2.0'),
+        child: const VibetchApp(version: '1.3.0'),
       ),
     );
     await tester.runAsync(
@@ -213,7 +213,9 @@ void main() {
     canvas.view.transform(rotation: 0.2, scale: 1.8);
     await tester.pumpAndSettle();
     await save(tester, 'leisten');
-    await tester.tap(find.byTooltip('Bild öffnen'));
+    await tester.tap(find.byTooltip('Menü'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bild öffnen'));
     await tester.pumpAndSettle();
     await save(tester, 'rueckfrage');
     debugDisableShadows = true;
@@ -239,7 +241,7 @@ void main() {
           key: key,
           child: VibetchApp(
             key: UniqueKey(),
-            version: '1.2.0',
+            version: '1.3.0',
             showIntro: true,
             toolbarSide: ToolbarSide.standard,
           ),
@@ -268,7 +270,7 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: key,
-          child: VibetchApp(key: UniqueKey(), version: '1.2.0'),
+          child: VibetchApp(key: UniqueKey(), version: '1.3.0'),
         ),
       );
       await tester.pumpAndSettle();
@@ -304,7 +306,7 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: key,
-          child: VibetchApp(key: UniqueKey(), version: '1.2.0'),
+          child: VibetchApp(key: UniqueKey(), version: '1.3.0'),
         ),
       );
       await tester.pumpAndSettle();
@@ -348,7 +350,7 @@ void main() {
             key: key,
             child: VibetchApp(
               key: UniqueKey(),
-              version: '1.2.0',
+              version: '1.3.0',
               showIntro: true,
               toolbarSide: side,
             ),
@@ -378,7 +380,7 @@ void main() {
             key: key,
             child: VibetchApp(
               key: UniqueKey(),
-              version: '1.2.0',
+              version: '1.3.0',
               toolbarSide: side,
             ),
           ),
@@ -395,6 +397,15 @@ void main() {
         await drag.up();
         await tester.pumpAndSettle();
         if (side == ToolbarSide.bottom) {
+          await tester.tap(find.byTooltip('Menü'));
+          await tester.pumpAndSettle();
+          await save(tester, 'menue_$name');
+          await tester.tapAt(
+            tester.view.physicalSize.bottomRight(Offset.zero) /
+                    tester.view.devicePixelRatio -
+                const Offset(3, 3),
+          );
+          await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('Einstellungen'));
           await tester.pumpAndSettle();
           await save(tester, 'einstellungen_$name');
@@ -410,7 +421,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: VibetchApp(key: UniqueKey(), version: '1.2.0'),
+        child: VibetchApp(key: UniqueKey(), version: '1.3.0'),
       ),
     );
     await tester.pumpAndSettle();

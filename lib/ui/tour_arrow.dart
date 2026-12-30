@@ -1,7 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 /// Stellen der App, auf die Vibi zeigt.
-enum TourTarget { open, zoom, tools }
+enum TourTarget { menu, zoom, tools }
 
 /// Lage der Stelle im Fenster. Sie steht erst nach dem Layout fest, deshalb wird
 /// sie beim Zeichnen gelesen.
@@ -53,7 +55,7 @@ class TourArrowPainter extends CustomPainter {
   /// Anfang, Biegung und Spitze.
   (Offset, Offset, Offset) _curve(Rect at, Size size) {
     switch (kind) {
-      case TourTarget.open:
+      case TourTarget.menu:
         final tip = at.bottomCenter + const Offset(10, 20);
         return (tip + const Offset(80, 66), tip + const Offset(14, 62), tip);
       case TourTarget.zoom:
@@ -101,7 +103,11 @@ class TourArrowPainter extends CustomPainter {
   /// kommt der Pfeil von rechts.
   (Offset, Offset, Offset) _fromAbove(Rect at, Size size) {
     final side = size.width < 600 ? 1.0 : -1.0;
-    final tip = at.topRight - Offset(at.width / 4, 16);
+    // Der Bogen von rechts bleibt im Bild.
+    final tip = Offset(
+      math.min(at.right - at.width / 4, size.width - 86),
+      at.top - 16,
+    );
     return (tip + Offset(side * 62, -50), tip + Offset(side * 2, -46), tip);
   }
 

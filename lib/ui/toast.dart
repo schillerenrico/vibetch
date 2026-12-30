@@ -80,11 +80,13 @@ class _ToastState extends State<SnackBar> {
   }
 
   Widget _card(String message, {required bool isError}) => Material(
-    color: Palette.panel,
+    color: isError ? Palette.toastError : Palette.toast,
     elevation: 8,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(24),
-      side: const BorderSide(color: Palette.line),
+      side: BorderSide(
+        color: isError ? Palette.toastErrorLine : Palette.toastLine,
+      ),
     ),
     child: Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 20, 12),
@@ -95,9 +97,14 @@ class _ToastState extends State<SnackBar> {
           Icon(
             isError ? Icons.error_rounded : Icons.check_circle_rounded,
             size: 22,
-            color: isError ? Palette.red : Palette.accent,
+            color: Colors.white,
           ),
-          Flexible(child: Text(message, style: textStyle(15, weight: 700))),
+          Flexible(
+            child: Text(
+              message,
+              style: textStyle(15, weight: 700, color: Colors.white),
+            ),
+          ),
         ],
       ),
     ),

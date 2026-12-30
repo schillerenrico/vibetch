@@ -35,15 +35,16 @@ List<Speech> _introduction() {
   return [
     Speech(
       pose: VibiPose.greeting,
-      target: TourTarget.open,
+      target: TourTarget.menu,
       title: 'Willkommen bei Vibetch',
       text: keys
-          ? 'Ich bin Vibi Ross und zeige dir kurz das Wichtigste. Ein Bild öffnest '
-                'du oben links oder du ziehst es ins Fenster. Ohne Bild '
-                'zeichnest du auf dem leeren Blatt.'
-          : 'Ich bin Vibi Ross und zeige dir kurz das Wichtigste. Ein Bild öffnest '
-                'du oben links, ohne Bild zeichnest du auf dem leeren Blatt. '
-                'Gezeichnet wird mit einem Finger oder Stift.',
+          ? 'Ich bin Vibi Ross und zeige dir kurz das Wichtigste. Im Menü oben '
+                'links kannst du Bilder öffnen und speichern, oder du ziehst '
+                'eins ins Fenster. Ohne Bild zeichnest du auf dem leeren Blatt.'
+          : 'Ich bin Vibi Ross und zeige dir kurz das Wichtigste. Im Menü oben '
+                'links kannst du Bilder öffnen und speichern, ohne Bild '
+                'zeichnest du auf dem leeren Blatt. Gezeichnet wird mit einem '
+                'Finger oder Stift.',
     ),
     Speech(
       pose: VibiPose.pointing,
@@ -79,10 +80,7 @@ List<Speech> _introduction() {
                 'Zoomen: Mausrad, Regler oder Klick auf die Prozentzahl',
               ),
               (Icons.filter_center_focus_rounded, 'Zurücksetzen: [Strg] + [0]'),
-              (
-                Icons.settings_rounded,
-                'Werkzeugleiste verschieben: Zahnrad unten rechts',
-              ),
+              (settingsIcon, 'Werkzeugleiste verschieben: Zahnrad oben rechts'),
             ]
           : const [
               (Icons.open_with_rounded, 'Verschieben: mit zwei Fingern ziehen'),
@@ -96,12 +94,9 @@ List<Speech> _introduction() {
               ),
               (
                 Icons.filter_center_focus_rounded,
-                'Zurücksetzen: Knopf ganz unten links',
+                'Zurücksetzen: Knopf neben dem Regler',
               ),
-              (
-                Icons.settings_rounded,
-                'Werkzeugleiste verschieben: Zahnrad unten rechts',
-              ),
+              (settingsIcon, 'Werkzeugleiste verschieben: Zahnrad oben rechts'),
             ],
       closing: 'Probiers aus!',
     ),
@@ -242,7 +237,7 @@ class _TourState extends State<_Tour> with SingleTickerProviderStateMixin {
         padding: EdgeInsets.fromLTRB(
           margin,
           // Platz für den Pfeil nach oben links.
-          speech.target == TourTarget.open ? 130 : (isBelowBar ? 196 : margin),
+          speech.target == TourTarget.menu ? 130 : (isBelowBar ? 196 : margin),
           margin,
           low,
         ),
