@@ -39,6 +39,10 @@ class Win32Window {
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
 
+  // Stellt Größe und Platz vom letzten Mal wieder her, ohne das Fenster schon
+  // zu zeigen.
+  void RestorePlacement();
+
   // Release OS resources associated with window.
   void Destroy();
 
@@ -91,6 +95,9 @@ class Win32Window {
   static void UpdateTheme(HWND const window);
 
   bool quit_on_close_ = false;
+
+  // War das Fenster beim letzten Mal maximiert?
+  bool show_maximized_ = false;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;

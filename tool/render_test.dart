@@ -14,6 +14,8 @@ import 'package:vibetch/drawing/sketch.dart';
 import 'package:vibetch/drawing/stroke.dart';
 import 'package:vibetch/drawing/soft_mix.dart';
 import 'package:vibetch/main.dart';
+import 'package:vibetch/services/image_files.dart';
+import 'package:vibetch/services/recent_images.dart';
 import 'package:vibetch/services/settings.dart';
 import 'package:vibetch/ui/sketch_canvas.dart';
 import 'package:vibetch/ui/toast.dart';
@@ -61,7 +63,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: const VibetchApp(version: '1.4.1'),
+        child: const VibetchApp(version: '1.5.0'),
       ),
     );
     await tester.runAsync(
@@ -153,7 +155,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('pipette-button')));
     await tester.pumpAndSettle();
     await choose('Marker');
-    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.tap(find.byKey(const ValueKey('stroke-button')));
     await tester.pumpAndSettle();
     final size = await tester.startGesture(
       tester.getCenter(find.byKey(const ValueKey('size'))),
@@ -163,18 +165,18 @@ void main() {
     await save(tester, 'groesse');
     await size.up();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.tap(find.byKey(const ValueKey('stroke-button')));
     await tester.pumpAndSettle();
 
     await choose('Pinsel');
-    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.tap(find.byKey(const ValueKey('stroke-button')));
     await tester.pumpAndSettle();
     final big = await tester.startGesture(
       tester.getCenter(find.byKey(const ValueKey('size'))),
     );
     await big.up();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.tap(find.byKey(const ValueKey('stroke-button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('zoom-menu')));
     await tester.pumpAndSettle();
@@ -182,7 +184,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zoom-menu')));
     await tester.pumpAndSettle();
     for (final (i, at) in [0.0, 0.5, 1.0].indexed) {
-      await tester.tap(find.byKey(const ValueKey('hardness-button')));
+      await tester.tap(find.byKey(const ValueKey('stroke-button')));
       await tester.pumpAndSettle();
       final hardness = tester.getRect(find.byKey(const ValueKey('hardness')));
       final drag = await tester.startGesture(hardness.center);
@@ -199,7 +201,7 @@ void main() {
     }
     // Beim Marker ist die Härte ausgegraut.
     await choose('Marker');
-    await tester.tap(find.byKey(const ValueKey('hardness-button')));
+    await tester.tap(find.byKey(const ValueKey('stroke-button')));
     await tester.pumpAndSettle();
     await save(tester, 'haerte_marker');
     await choose('Pinsel');
@@ -241,7 +243,7 @@ void main() {
           key: key,
           child: VibetchApp(
             key: UniqueKey(),
-            version: '1.4.1',
+            version: '1.5.0',
             showIntro: true,
             toolbarSide: ToolbarSide.standard,
           ),
@@ -270,11 +272,11 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: key,
-          child: VibetchApp(key: UniqueKey(), version: '1.4.1'),
+          child: VibetchApp(key: UniqueKey(), version: '1.5.0'),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('size-button')));
+      await tester.tap(find.byKey(const ValueKey('stroke-button')));
       await tester.pumpAndSettle();
       final drag = await tester.startGesture(
         tester.getCenter(find.byKey(const ValueKey('size'))),
@@ -283,8 +285,6 @@ void main() {
       await tester.pumpAndSettle();
       await save(tester, 'groesse_$name');
       await drag.up();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('hardness-button')));
       await tester.pumpAndSettle();
       final soft = await tester.startGesture(
         tester.getCenter(find.byKey(const ValueKey('hardness'))),
@@ -306,7 +306,7 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: key,
-          child: VibetchApp(key: UniqueKey(), version: '1.4.1'),
+          child: VibetchApp(key: UniqueKey(), version: '1.5.0'),
         ),
       );
       await tester.pumpAndSettle();
@@ -350,7 +350,7 @@ void main() {
             key: key,
             child: VibetchApp(
               key: UniqueKey(),
-              version: '1.4.1',
+              version: '1.5.0',
               showIntro: true,
               toolbarSide: side,
             ),
@@ -373,6 +373,9 @@ void main() {
       ('quer', Size(2220, 1080), 3.0),
     ]) {
       for (final side in ToolbarSide.values) {
+        debugDefaultTargetPlatformOverride = name == 'pc'
+            ? TargetPlatform.windows
+            : TargetPlatform.android;
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = ratio;
         await tester.pumpWidget(
@@ -380,13 +383,13 @@ void main() {
             key: key,
             child: VibetchApp(
               key: UniqueKey(),
-              version: '1.4.1',
+              version: '1.5.0',
               toolbarSide: side,
             ),
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('hardness-button')));
+        await tester.tap(find.byKey(const ValueKey('stroke-button')));
         await tester.pumpAndSettle();
         final drag = await tester.startGesture(
           tester.getCenter(find.byKey(const ValueKey('hardness'))),
@@ -395,6 +398,30 @@ void main() {
         await tester.pumpAndSettle();
         await save(tester, 'leiste_${name}_${side.name}');
         await drag.up();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('crop-button')));
+        await tester.pumpAndSettle();
+        await tester.drag(
+          find.byKey(const ValueKey('crop-top-left')),
+          const Offset(60, 20),
+        );
+        final view = tester
+            .widget<SketchCanvas>(find.byType(SketchCanvas))
+            .view;
+        view.transform(rotation: 0.2, scale: 1.3);
+        await tester.pumpAndSettle();
+        await save(tester, 'zuschnitt_${name}_${side.name}');
+        view.transform(scale: 2);
+        for (final (corner, by) in const [
+          ('top-left', Offset(-900, -900)),
+          ('bottom-right', Offset(900, 900)),
+        ]) {
+          await tester.pumpAndSettle();
+          await tester.drag(find.byKey(ValueKey('crop-$corner')), by);
+        }
+        await tester.pumpAndSettle();
+        await save(tester, 'zuschnitt_gross_${name}_${side.name}');
+        await tester.tap(find.byKey(const ValueKey('crop-cancel')));
         await tester.pumpAndSettle();
         if (side == ToolbarSide.bottom) {
           await tester.tap(find.byTooltip('Menü'));
@@ -406,7 +433,9 @@ void main() {
                 const Offset(3, 3),
           );
           await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('Einstellungen'));
+          await tester.tap(find.byTooltip('Menü'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Einstellungen'));
           await tester.pumpAndSettle();
           await save(tester, 'einstellungen_$name');
           await tester.tap(find.byKey(const ValueKey('toolbar-side')));
@@ -415,21 +444,85 @@ void main() {
         }
       }
     }
+    // Zuletzt geöffnete Bilder als Kacheln.
+    final folder = Directory.systemTemp.createTempSync('vibetch');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    late final RecentImages recent;
+    await tester.runAsync(() async {
+      recent = RecentImages(folder);
+      for (final (i, name) in const [
+        'berge.png',
+        'katze.jpg',
+        'ein sehr langer Dateiname vom Urlaub.jpg',
+        'plan.png',
+        'hoch.png',
+        'skizze-vibetch.png',
+        'IMG_20261231_120000.jpg',
+      ].indexed) {
+        final recorder = ui.PictureRecorder();
+        final size = i == 4 ? const Size(300, 700) : const Size(800, 500);
+        Canvas(recorder)
+          ..drawColor(
+            HSVColor.fromAHSV(1, i * 50, 0.6, 0.8).toColor(),
+            BlendMode.src,
+          )
+          ..drawCircle(size.center(Offset.zero), 140, Paint());
+        final image = await recorder.endRecording().toImage(
+          size.width.toInt(),
+          size.height.toInt(),
+        );
+        await recent.add(OpenedImage(image, 'C:/Bilder/$name'));
+      }
+    });
+    for (final (name, platform, size, ratio) in const [
+      ('pc', TargetPlatform.windows, Size(1280, 860), 1.0),
+      ('hoch', TargetPlatform.android, Size(1080, 2220), 3.0),
+      ('quer', TargetPlatform.android, Size(2220, 1080), 3.0),
+    ]) {
+      debugDefaultTargetPlatformOverride = platform;
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = ratio;
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: VibetchApp(key: UniqueKey(), version: '1.5.0', recent: recent),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Menü'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Zuletzt geöffnet'));
+      await tester.pumpAndSettle();
+      // Jeder Dateizugriff braucht eine eigene Runde.
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      await save(tester, 'zuletzt_$name');
+    }
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
     // Fenster mit den Reglern an beiden Anschlägen.
     tester.view.physicalSize = const Size(1280, 860);
     tester.view.devicePixelRatio = 1;
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: VibetchApp(key: UniqueKey(), version: '1.4.1'),
+        child: VibetchApp(key: UniqueKey(), version: '1.5.0'),
       ),
     );
     await tester.pumpAndSettle();
     for (final name in ['size', 'hardness', 'hue']) {
       await tester.tap(
-        find.byKey(ValueKey(name == 'hue' ? 'color-button' : '$name-button')),
+        find.byKey(ValueKey(name == 'hue' ? 'color-button' : 'stroke-button')),
       );
       await tester.pumpAndSettle();
+      if (name == 'hardness') {
+        await tester.tap(find.byKey(const ValueKey('stroke-button')));
+        await tester.pumpAndSettle();
+      }
       final slider = tester.getRect(find.byKey(ValueKey(name)));
       for (final (end, at) in [
         ('min', name == 'hue' ? slider.centerLeft : slider.bottomCenter),

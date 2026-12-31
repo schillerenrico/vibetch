@@ -6,8 +6,19 @@ import 'package:flutter/foundation.dart';
 import 'soft_mix.dart';
 import 'stroke.dart';
 
-/// Bild samt Strichen, Rückgängig und Wiederholen. Das Original bleibt
-/// unverändert, gerechnet wird in Bildpixeln.
+/// Stand eines Bilds zwischen zwei Zuschnitten.
+class _Page {
+  final ui.Image base;
+  final List<Stroke> strokes;
+  final List<Stroke> undone;
+
+  /// Kennzeichnet einen Zuschnitt, null beim geöffneten Bild.
+  final Object? cut;
+  const _Page(this.base, this.cut, this.strokes, this.undone);
+}
+
+/// Bild samt Strichen und Zuschnitten, Rückgängig und Wiederholen. Das Original
+/// bleibt unverändert, gerechnet wird in Bildpixeln.
 class Sketch extends ChangeNotifier {
   /// So viele der letzten Striche werden einzeln gezeichnet, ältere stecken in
   /// [_flat]. Hält das Zeichnen auch nach Hunderten Strichen flüssig.
@@ -20,8 +31,28 @@ class Sketch extends ChangeNotifier {
   String? _path;
   ui.Image? _flat;
   int _flatCount = 0;
+
+  /// Bild mit den ersten [_mergedCount] Strichen für die Anzeige von nahem,
+  /// siehe [_merge].
+  ui.Image? _merged;
+  int _mergedCount = 0;
+
+  /// Darunter sind auch weiche Kanten schnell gezeichnet.
+  static const _mergeZoom = 0.6;
+
+  /// Noch größere Bilder bräuchten dafür zu viel Speicher.
+  static const _mergePixels = 32 * 1000 * 1000;
   final _strokes = <Stroke>[];
   final _undone = <Stroke>[];
+
+  /// So viele Zuschnitte lassen sich zurücknehmen, jeder behält sein Bild im
+  /// Speicher.
+  static const _maxCuts = 5;
+
+  /// Bilder vor den Zuschnitten und die zurückgenommenen, das nächste zuletzt.
+  final _earlier = <_Page>[];
+  final _later = <_Page>[];
+  Object? _cut;
 
   /// Helligkeit, die weichen Strichen beim Mischen fehlt, siehe [SoftMix]. Gilt,
   /// solange darunter dasselbe liegt, also auch über Rückgängig und Wiederholen hinweg.
@@ -40,7 +71,7 @@ class Sketch extends ChangeNotifier {
       ? 960 * 540
       : 1920 * 1080;
   final _liveChanges = _Signal();
-  Stroke? _savedTop;
+  Object? _saved;
 
   Sketch.blank() : _base = _blankImage();
 
@@ -56,12 +87,13 @@ class Sketch extends ChangeNotifier {
   /// Pfad des geöffneten Bilds, null beim leeren Blatt.
   String? get path => _path;
   ui.Size get size => ui.Size(_base.width.toDouble(), _base.height.toDouble());
-  bool get canUndo => _strokes.isNotEmpty;
-  bool get canRedo => _undone.isNotEmpty;
+  bool get canUndo => _strokes.isNotEmpty || _earlier.isNotEmpty;
+  bool get canRedo => _undone.isNotEmpty || _later.isNotEmpty;
 
-  /// Der oberste Strich kennzeichnet den Stand eindeutig, auch nach
-  /// Rückgängig und Wiederholen.
-  bool get isDirty => !identical(top, _savedTop);
+  /// Der oberste Strich oder der Zuschnitt darunter kennzeichnet den Stand
+  /// eindeutig, auch nach Rückgängig und Wiederholen.
+  Object? get state => top ?? _cut;
+  bool get isDirty => !identical(state, _saved);
   Stroke? get top => _strokes.lastOrNull;
   int get strokeCount => _strokes.length;
 
@@ -74,14 +106,18 @@ class Sketch extends ChangeNotifier {
 
   void load(ui.Image image, String path) {
     _dropFlat();
+    _dropMerged();
     _dropLights();
     _base.dispose();
     _base = image;
     _path = path;
     _strokes.clear();
     _undone.clear();
+    _dropPages(_earlier);
+    _dropPages(_later);
+    _cut = null;
     _endLive();
-    _savedTop = null;
+    _saved = null;
     notifyListeners();
   }
 
@@ -116,8 +152,7 @@ class Sketch extends ChangeNotifier {
     _endLive();
     _liveChanges.send();
     if (stroke.bounds.overlaps(ui.Offset.zero & size)) {
-      _undone.forEach(_forget);
-      _undone.clear();
+      _dropUndone();
       _strokes.add(stroke);
       _mix();
       final keep = _keep;
@@ -130,28 +165,140 @@ class Sketch extends ChangeNotifier {
 
   void undo() {
     if (!canUndo || _live != null) return;
+    if (_strokes.isEmpty) {
+      _later.add(_Page(_base, _cut, const [], [..._undone]));
+      return _turnTo(_earlier.removeLast());
+    }
     _undone.add(_strokes.removeLast());
+    _dropMerged();
     if (_strokes.length < _flatCount) {
       _dropFlat();
-      // In Schritten, damit nie viele dieser Bilder zugleich im Speicher
-      // liegen.
-      while (_strokes.length - _flatCount > _keep * 2) {
-        _flatten(_flatCount + _keep);
-      }
-      _mix();
+      _rebuild();
     }
     notifyListeners();
   }
 
+  /// In Schritten, damit nie viele der Bilder für [_mix] zugleich im Speicher
+  /// liegen.
+  void _rebuild() {
+    while (_strokes.length - _flatCount > _keep * 2) {
+      _flatten(_flatCount + _keep);
+    }
+    _mix();
+  }
+
   void redo() {
     if (!canRedo || _live != null) return;
+    if (_undone.isEmpty) {
+      _earlier.add(_Page(_base, _cut, [..._strokes], const []));
+      return _turnTo(_later.removeLast());
+    }
     _strokes.add(_undone.removeLast());
     _mix();
     notifyListeners();
   }
 
-  void markSaved(Stroke? top) {
-    _savedTop = top;
+  /// Macht den Ausschnitt um [center] zum neuen Bild. [extent] ist seine Größe
+  /// in Bildpixeln, [rotation] die Drehung des Bilds darin.
+  /// Liefert false, wenn dabei nichts wegfiele.
+  bool crop({
+    required ui.Offset center,
+    required ui.Size extent,
+    required double rotation,
+  }) {
+    final image = _cutOut(center, extent, rotation);
+    if (image == null) return false;
+    _endLive();
+    _dropUndone();
+    _earlier.add(_Page(_base, _cut, [..._strokes], const []));
+    if (_earlier.length > _maxCuts) _earlier.removeAt(0).base.dispose();
+    _turnTo(_Page(image, Object(), const [], const []));
+    return true;
+  }
+
+  ui.Image? _cutOut(ui.Offset center, ui.Size extent, double rotation) {
+    const quarter = math.pi / 2;
+    final quarters = (rotation / quarter).round();
+    final isStraight = (rotation - quarters * quarter).abs() < 1e-6;
+    final angle = isStraight ? quarters * quarter : rotation;
+    // Schräg wird abgerundet, damit keine Ecke über das Bild hinausragt.
+    double whole(double length) => math.max(
+      1,
+      isStraight ? length.roundToDouble() : (length + 1e-6).floorToDouble(),
+    );
+    var frame =
+        ui.Offset.zero & ui.Size(whole(extent.width), whole(extent.height));
+    // Ecke des Bilds im Ausschnitt.
+    var origin = frame.center - rotate(center, angle);
+    if (isStraight) {
+      // Auf ganzen Bildpunkten bleibt das Bild so scharf, wie es war.
+      final end = origin + rotate(size.bottomRight(ui.Offset.zero), angle);
+      final loose = ui.Rect.fromPoints(origin, end);
+      final bounds = ui.Rect.fromLTWH(
+        loose.left.roundToDouble(),
+        loose.top.roundToDouble(),
+        loose.width.roundToDouble(),
+        loose.height.roundToDouble(),
+      );
+      origin += bounds.topLeft - loose.topLeft;
+      frame = frame.intersect(bounds);
+      if (frame.isEmpty || (frame == bounds && quarters % 4 == 0)) return null;
+    }
+    final flat = _strokes.isEmpty ? null : _snapshot(ui.Offset.zero & size);
+    final picture = _record((canvas) {
+      canvas
+        ..translate(origin.dx - frame.left, origin.dy - frame.top)
+        ..rotate(angle)
+        ..drawImage(
+          flat ?? _base,
+          ui.Offset.zero,
+          ui.Paint()
+            ..filterQuality = isStraight
+                ? ui.FilterQuality.none
+                : ui.FilterQuality.medium,
+        );
+    });
+    final image = picture.toImageSync(
+      frame.width.toInt(),
+      frame.height.toInt(),
+    );
+    picture.dispose();
+    flat?.dispose();
+    return image;
+  }
+
+  /// Zeigt [page] an. Das bisherige Bild gehört schon einer anderen Liste.
+  void _turnTo(_Page page) {
+    _dropFlat();
+    _dropMerged();
+    _dropLights();
+    _base = page.base;
+    _cut = page.cut;
+    _strokes
+      ..clear()
+      ..addAll(page.strokes);
+    _undone
+      ..clear()
+      ..addAll(page.undone);
+    _rebuild();
+    notifyListeners();
+  }
+
+  void _dropUndone() {
+    _undone.forEach(_forget);
+    _undone.clear();
+    _dropPages(_later);
+  }
+
+  static void _dropPages(List<_Page> pages) {
+    for (final page in pages) {
+      page.base.dispose();
+    }
+    pages.clear();
+  }
+
+  void markSaved(Object? state) {
+    _saved = state;
     notifyListeners();
   }
 
@@ -163,6 +310,37 @@ class Sketch extends ChangeNotifier {
     _flat?.dispose();
     _flat = null;
     _flatCount = 0;
+  }
+
+  void _dropMerged() {
+    _merged?.dispose();
+    _merged = null;
+    _mergedCount = 0;
+  }
+
+  /// Weiche Kanten bei jedem Bild neu zu rechnen, ruckelt beim Verschieben, je
+  /// näher man heranzoomt. Hier geschieht es nur einmal nach jeder Änderung.
+  /// Liefert null, wo es sich nicht lohnt.
+  ui.Image? _merge(double zoom) {
+    if (zoom < _mergeZoom ||
+        _base.width * _base.height > _mergePixels ||
+        !_strokes.skip(_flatCount).any((stroke) => stroke.isSoft)) {
+      _dropMerged();
+      return null;
+    }
+    if (_mergedCount == _strokes.length) return _merged;
+    // Nur die neuen Striche kommen dazu. Stecken sie schon in [_flat], beginnt
+    // es dort von vorn.
+    if (_mergedCount < _flatCount) _dropMerged();
+    final old = _merged;
+    final next = SoftMix.picture(ui.Offset.zero & size, (canvas) {
+      if (old == null) return _paint(canvas, _strokes.length);
+      canvas.drawImage(old, ui.Offset.zero, ui.Paint());
+      _paintStrokes(canvas, _mergedCount, _strokes.length);
+    });
+    old?.dispose();
+    _mergedCount = _strokes.length;
+    return _merged = next;
   }
 
   void _dropLights() {
@@ -214,14 +392,24 @@ class Sketch extends ChangeNotifier {
     return recorder.endRecording();
   }
 
-  /// Zeichnet Bild und fertige Striche ab der Ecke oben links.
+  /// Zeichnet Bild und fertige Striche ab der Ecke oben links. [zoom] sagt, wie
+  /// viele Bildschirmpixel ein Bildpixel belegt.
   void paint(
     ui.Canvas canvas, {
+    required double zoom,
     ui.FilterQuality quality = ui.FilterQuality.none,
   }) {
     canvas.save();
     canvas.clipRect(ui.Offset.zero & size);
-    _paint(canvas, _strokes.length, quality: quality);
+    if (_merge(zoom) case final merged?) {
+      canvas.drawImage(
+        merged,
+        ui.Offset.zero,
+        ui.Paint()..filterQuality = quality,
+      );
+    } else {
+      _paint(canvas, _strokes.length, quality: quality);
+    }
     canvas.restore();
   }
 
@@ -265,7 +453,16 @@ class Sketch extends ChangeNotifier {
   }) {
     final paint = ui.Paint()..filterQuality = quality;
     canvas.drawImage(_flat ?? _base, ui.Offset.zero, paint);
-    for (final stroke in _strokes.getRange(_flatCount, count)) {
+    _paintStrokes(canvas, _flatCount, count, quality: quality);
+  }
+
+  void _paintStrokes(
+    ui.Canvas canvas,
+    int from,
+    int to, {
+    ui.FilterQuality quality = ui.FilterQuality.none,
+  }) {
+    for (final stroke in _strokes.getRange(from, to)) {
       final light = _lights[stroke];
       if (light == null) {
         stroke.paint(canvas);
@@ -317,8 +514,11 @@ class Sketch extends ChangeNotifier {
   @override
   void dispose() {
     _dropFlat();
+    _dropMerged();
     _dropLights();
     _endLive();
+    _dropPages(_earlier);
+    _dropPages(_later);
     _base.dispose();
     _liveChanges.dispose();
     super.dispose();

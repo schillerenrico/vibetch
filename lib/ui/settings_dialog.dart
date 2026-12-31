@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/settings.dart';
+import '../services/workspace.dart';
+import 'dialog_title.dart';
 import 'theme.dart';
 
 /// Einstellungen im Aufbau von Vibify. Jede Änderung gilt sofort.
@@ -10,6 +12,8 @@ Future<void> showSettingsDialog(
   required ValueChanged<ToolbarSide> onToolbarSide,
   required bool toolbarVisible,
   required ValueChanged<bool> onToolbarVisible,
+  required Set<ToolbarItem> hiddenItems,
+  required void Function(ToolbarItem item, bool isShown) onItem,
 }) => showDialog(
   context: context,
   builder: (_) => _SettingsDialog(
@@ -17,6 +21,8 @@ Future<void> showSettingsDialog(
     onToolbarSide,
     toolbarVisible,
     onToolbarVisible,
+    hiddenItems,
+    onItem,
   ),
 );
 
@@ -25,11 +31,15 @@ class _SettingsDialog extends StatefulWidget {
   final ValueChanged<ToolbarSide> onToolbarSide;
   final bool toolbarVisible;
   final ValueChanged<bool> onToolbarVisible;
+  final Set<ToolbarItem> hiddenItems;
+  final void Function(ToolbarItem item, bool isShown) onItem;
   const _SettingsDialog(
     this.toolbarSide,
     this.onToolbarSide,
     this.toolbarVisible,
     this.onToolbarVisible,
+    this.hiddenItems,
+    this.onItem,
   );
 
   @override
@@ -39,6 +49,10 @@ class _SettingsDialog extends StatefulWidget {
 class _SettingsDialogState extends State<_SettingsDialog> {
   late ToolbarSide _side = widget.toolbarSide;
   late bool _isVisible = widget.toolbarVisible;
+  late final _hiddenItems = {...widget.hiddenItems};
+
+  /// Ohne einen einzigen Knopf gibt es nichts zu zeigen.
+  bool get _isEmpty => _hiddenItems.length == ToolbarItem.values.length;
 
   void _changeSide(ToolbarSide side) {
     setState(() => _side = side);
@@ -49,7 +63,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   Widget build(BuildContext context) => AlertDialog(
     backgroundColor: Palette.panel,
     insetPadding: const EdgeInsets.all(16),
-    title: _title(),
+    title: const DialogTitle('Einstellungen'),
     content: SizedBox(
       width: 560,
       child: SingleChildScrollView(
@@ -64,39 +78,27 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             const SizedBox(height: 8),
             _row('Ausrichtung', _sideChoice()),
             _hint(),
+            const SizedBox(height: 22),
+            Text('Werkzeuge in der Leiste', style: textStyle(16, weight: 700)),
+            const SizedBox(height: 10),
+            for (final item in ToolbarItem.values)
+              _row(item.label, _itemSwitch(item), icon: itemIcons[item]),
           ],
         ),
       ),
     ),
   );
 
-  Widget _title() => Row(
-    children: [
-      Expanded(child: Text('Einstellungen', style: textStyle(26, weight: 800))),
-      // Das X selbst schließt rechts mit den Bedienelementen ab.
-      Transform.translate(
-        offset: const Offset(11, 0),
-        child: IconButton(
-          tooltip: 'Schließen',
-          onPressed: () => Navigator.pop(context),
-          icon: const Icon(Icons.close, size: 24),
-          color: Colors.white70,
-          style: IconButton.styleFrom(
-            fixedSize: const Size.square(40),
-            padding: EdgeInsets.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-        ),
-      ),
-    ],
-  );
-
   /// Eine Einstellung: Text ganz links, Bedienelement ganz rechts.
-  Widget _row(String label, Widget control) => MergeSemantics(
+  Widget _row(String label, Widget control, {IconData? icon}) => MergeSemantics(
     child: ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 40),
       child: Row(
         children: [
+          if (icon != null) ...[
+            Icon(icon, size: 20, color: Palette.muted),
+            const SizedBox(width: 12),
+          ],
           Expanded(
             child: Text(label, style: textStyle(14, color: Colors.white70)),
           ),
@@ -120,7 +122,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
           TextSpan(
             text: 'Beides kann auch über die Symbole ',
             children: [
-              _symbol(visibilityIcon(_isVisible)),
+              _symbol(visibilityIcon(_isVisible && !_isEmpty)),
               const TextSpan(text: ' und '),
               _symbol(toolbarIcon),
               const TextSpan(text: ' unten rechts gesteuert werden.'),
@@ -137,17 +139,40 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     child: Icon(icon, size: 18, color: Palette.muted),
   );
 
+  Widget _visibleSwitch() => _switch(
+    key: const ValueKey('toolbar-visible'),
+    value: _isVisible && !_isEmpty,
+    onChanged: _isEmpty
+        ? null
+        : (value) {
+            setState(() => _isVisible = value);
+            widget.onToolbarVisible(value);
+          },
+  );
+
+  Widget _itemSwitch(ToolbarItem item) => _switch(
+    key: ValueKey('show-${item.name}'),
+    value: !_hiddenItems.contains(item),
+    onChanged: (value) {
+      setState(
+        () => value ? _hiddenItems.remove(item) : _hiddenItems.add(item),
+      );
+      widget.onItem(item, value);
+    },
+  );
+
   /// Schalter wie in Vibify.
-  Widget _visibleSwitch() => SizedBox(
+  Widget _switch({
+    required Key key,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+  }) => SizedBox(
     height: 32,
     child: FittedBox(
       child: Switch(
-        key: const ValueKey('toolbar-visible'),
-        value: _isVisible,
-        onChanged: (value) {
-          setState(() => _isVisible = value);
-          widget.onToolbarVisible(value);
-        },
+        key: key,
+        value: value,
+        onChanged: onChanged,
         padding: EdgeInsets.zero,
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         thumbColor: const WidgetStatePropertyAll(Colors.white),

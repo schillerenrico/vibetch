@@ -26,6 +26,26 @@ constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
 
+// Hier steht, wo das Fenster beim letzten Schließen war.
+constexpr const wchar_t kPlacementRegKey[] = L"Software\\Vibetch";
+constexpr const wchar_t kPlacementRegValue[] = L"WindowPlacement";
+
+void SavePlacement(HWND window) {
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
+  if (!GetWindowPlacement(window, &placement)) {
+    return;
+  }
+  // Minimiert soll es nicht wieder aufgehen, sondern so wie davor.
+  bool maximized = placement.showCmd == SW_SHOWMAXIMIZED ||
+                   (placement.showCmd == SW_SHOWMINIMIZED &&
+                    (placement.flags & WPF_RESTORETOMAXIMIZED));
+  placement.showCmd = maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+  placement.flags = 0;
+  RegSetKeyValue(HKEY_CURRENT_USER, kPlacementRegKey, kPlacementRegValue,
+                 REG_BINARY, &placement, sizeof(placement));
+}
+
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
 
@@ -150,7 +170,24 @@ bool Win32Window::Create(const std::wstring& title,
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  return ShowWindow(window_handle_,
+                    show_maximized_ ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+}
+
+void Win32Window::RestorePlacement() {
+  WINDOWPLACEMENT placement{};
+  DWORD size = sizeof(placement);
+  if (RegGetValue(HKEY_CURRENT_USER, kPlacementRegKey, kPlacementRegValue,
+                  RRF_RT_REG_BINARY, nullptr, &placement,
+                  &size) != ERROR_SUCCESS ||
+      size != sizeof(placement) || placement.length != sizeof(placement)) {
+    return;
+  }
+  show_maximized_ = placement.showCmd == SW_SHOWMAXIMIZED;
+  // Gezeigt wird es erst mit dem ersten Bild. Liegt der Platz auf einem
+  // Bildschirm, den es nicht mehr gibt, holt Windows das Fenster zurück.
+  placement.showCmd = SW_HIDE;
+  SetWindowPlacement(window_handle_, &placement);
 }
 
 // static
@@ -167,6 +204,10 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
     EnableFullDpiSupportIfAvailable(window);
     that->window_handle_ = window;
   } else if (Win32Window* that = GetThisFromHandle(window)) {
+    // Vor der App, denn sie fragt beim Schließen womöglich noch nach.
+    if (message == WM_CLOSE || (message == WM_ENDSESSION && wparam)) {
+      SavePlacement(window);
+    }
     return that->MessageHandler(window, message, wparam, lparam);
   }
 

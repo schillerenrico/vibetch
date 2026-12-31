@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'dialog_title.dart';
 import 'theme.dart';
 
 /// Fragt mitten im Fenster, was mit ungespeicherten Strichen geschieht: true
-/// speichert, false verwirft, null (Esc oder daneben geklickt) bricht ab.
+/// speichert, false verwirft, null (X, Esc oder daneben geklickt) bricht ab.
 Future<bool?> askToSave(BuildContext context) => showDialog<bool>(
   context: context,
   barrierColor: const Color(0xD0000000),
@@ -14,19 +15,20 @@ Future<bool?> askToSave(BuildContext context) => showDialog<bool>(
   builder: (context) => Dialog(
     backgroundColor: Palette.panel,
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 360),
+      constraints: const BoxConstraints(maxWidth: 400),
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            const DialogTitle('Nicht gespeichert', size: 22),
+            const SizedBox(height: 8),
             Text(
-              'Zeichnung nicht gespeichert',
-              textAlign: TextAlign.center,
-              style: textStyle(20, weight: 900),
+              'Ohne Speichern gehen die Änderungen an deinem Bild verloren.',
+              style: textStyle(14, color: Colors.white70),
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 24),
             Row(
               spacing: 12,
               children: [

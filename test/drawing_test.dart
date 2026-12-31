@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
+import 'dart:ui' show PictureRecorder;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -33,6 +37,68 @@ void main() {
     expect(await sketch.colorAt(const Offset(200, 100)), green);
     expect(await sketch.colorAt(const Offset(200, 130)), Colors.white);
     expect(await sketch.colorAt(const Offset(-1, 5)), isNull);
+  });
+
+  test('von nahem sieht das zusammengefasste Bild genauso aus', () async {
+    final sketch = Sketch.blank();
+    Future<Uint8List> pixels(double zoom) async {
+      final recorder = PictureRecorder();
+      sketch.paint(Canvas(recorder), zoom: zoom);
+      final image = await recorder.endRecording().toImage(1920, 1080);
+      final data = await image.toByteData();
+      image.dispose();
+      return data!.buffer.asUint8List();
+    }
+
+    Future<void> check(String step) async {
+      final near = await pixels(1), far = await pixels(0.3);
+      var largest = 0;
+      for (var i = 0; i < near.length; i++) {
+        largest = math.max(largest, (near[i] - far[i]).abs());
+      }
+      // Rundung beim Übereinanderlegen.
+      expect(largest, lessThanOrEqualTo(2), reason: step);
+    }
+
+    void add(int i) => sketch.commit(
+      Stroke(
+        tool: i.isEven ? Tool.marker : Tool.brush,
+        size: 60,
+        softness: 0.6,
+        color: i % 3 == 0 ? green : const Color(0xFF2040FF),
+        points: [
+          Offset(100, 100 + i * 60),
+          Offset(500, 160 + i * 50),
+          Offset(900, 90 + i * 70),
+        ],
+      ),
+    );
+
+    await check('leer');
+    // Reicht über das Zusammenlegen alter Striche hinweg.
+    for (var i = 0; i < 11; i++) {
+      add(i);
+      await pixels(1);
+      if (i == 0 || i > 7) await check('Strich $i');
+    }
+    // Mehrere auf einmal, ohne dass dazwischen gezeichnet wurde.
+    for (var i = 2; i < 12; i++) {
+      add(i);
+    }
+    await check('mehrere');
+    sketch.undo();
+    await check('rückgängig');
+    // Gleich viele Striche, aber ein anderer.
+    sketch.undo();
+    add(1);
+    await check('ersetzt');
+    sketch.undo();
+    sketch.redo();
+    await check('wiederholt');
+    while (sketch.canUndo) {
+      sketch.undo();
+    }
+    await check('alles zurück');
   });
 
   test('weiche Kante läuft innerhalb der Größe aus', () async {
@@ -314,12 +380,14 @@ void main() {
     final image = await Sketch.blank().render();
     const files = ImageFiles();
     expect(
-      await files.save(image, source: '/cache/foto.JPG'),
+      (await files.save(image, source: '/cache/foto.JPG'))!.message,
       'foto-vibetch.jpg in der Galerie gespeichert',
     );
     expect(calls.last['mimeType'], 'image/jpeg');
     expect(img.decodeJpg(calls.last['bytes']! as Uint8List)!.width, 1920);
-    expect(await files.save(image), 'Skizze.png in der Galerie gespeichert');
+    final saved = await files.save(image);
+    expect(saved!.message, 'Skizze.png in der Galerie gespeichert');
+    expect(saved.path, isNull);
     expect(calls.last['mimeType'], 'image/png');
     expect(img.decodePng(calls.last['bytes']! as Uint8List)!.width, 1920);
 
@@ -328,6 +396,19 @@ void main() {
       (_) => throw PlatformException(code: 'save'),
     );
     await expectLater(files.save(image), throwsA(isA<UserMessageException>()));
+  });
+
+  test('Speichern in eine bekannte Datei fragt nicht nach', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final folder = Directory.systemTemp.createTempSync('vibetch');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final file = File('${folder.path}/bild.jpg')..writeAsStringSync('alt');
+    final image = await Sketch.blank().render();
+    final saved = await const ImageFiles().save(image, target: file.path);
+    expect(saved!.message, 'bild.jpg gespeichert');
+    expect(saved.path, file.path);
+    expect(img.decodeJpg(file.readAsBytesSync())!.width, 1920);
   });
 
   test('Dateiname zum Speichern', () {
@@ -391,6 +472,181 @@ void main() {
         ..show(const Size(200, 100));
       expect(v.zoom, 1);
       expect(v.scale, 0.5);
+    });
+  });
+
+  group('Zuschneiden', () {
+    /// Jeder Bildpunkt hat seine eigene Farbe.
+    Future<ui.Image> pattern(int width, int height) async {
+      final pixels = Uint8List(width * height * 4);
+      for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+          pixels.setAll((y * width + x) * 4, [x, y, 128, 255]);
+        }
+      }
+      final done = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        pixels,
+        width,
+        height,
+        ui.PixelFormat.rgba8888,
+        done.complete,
+      );
+      return done.future;
+    }
+
+    Future<List<int>> pixels(Sketch sketch) async {
+      final image = await sketch.render();
+      final data = await image.toByteData();
+      image.dispose();
+      return data!.buffer.asUint8List();
+    }
+
+    test('gerade bleibt jeder Bildpunkt, wie er war', () async {
+      final sketch = Sketch.blank()..load(await pattern(200, 100), 'a.png');
+      // Leicht daneben, wie es aus der Ansicht kommt.
+      expect(
+        sketch.crop(
+          center: const Offset(70.2, 45.1),
+          extent: const Size(80.3, 49.8),
+          rotation: 0,
+        ),
+        isTrue,
+      );
+      expect(sketch.size, const Size(80, 50));
+      var data = await pixels(sketch);
+      expect(data.sublist(0, 4), [30, 20, 128, 255]);
+      expect(data.sublist(data.length - 4), [109, 69, 128, 255]);
+
+      // Eine Vierteldrehung nach rechts: Unten links kommt nach oben links.
+      sketch.crop(
+        center: const Offset(40, 25),
+        extent: const Size(50, 80),
+        rotation: math.pi / 2,
+      );
+      expect(sketch.size, const Size(50, 80));
+      data = await pixels(sketch);
+      expect(data.sublist(0, 4), [30, 69, 128, 255]);
+      expect(data.sublist(data.length - 4), [109, 20, 128, 255]);
+      sketch.dispose();
+    });
+
+    test('schief gedreht bleiben keine leeren Ecken', () async {
+      final view = ViewTransform()..layout(const Size(900, 700), 1);
+      final sketch = Sketch.blank()..load(await pattern(200, 100), 'a.png');
+      view
+        ..show(sketch.size)
+        ..startCrop();
+      final random = math.Random(5);
+      for (var i = 0; i < 300; i++) {
+        view.transform(
+          focal: Offset(random.nextDouble() * 900, random.nextDouble() * 700),
+          pan:
+              Offset(random.nextDouble() - 0.5, random.nextDouble() - 0.5) *
+              300,
+          scale: 0.7 + random.nextDouble() * 0.6,
+          rotation: (random.nextDouble() - 0.5) * 0.6,
+        );
+        view.moveCrop(
+          left: random.nextBool(),
+          top: random.nextBool(),
+          to: Offset(random.nextDouble() * 900, random.nextDouble() * 700),
+        );
+        final crop = view.crop!;
+        expect(crop.shortestSide, greaterThanOrEqualTo(55.9));
+        for (final corner in [
+          crop.topLeft,
+          crop.topRight,
+          crop.bottomLeft,
+          crop.bottomRight,
+        ]) {
+          expect(
+            (Offset.zero & sketch.size)
+                .inflate(0.1)
+                .contains(view.toImage(corner)),
+            isTrue,
+          );
+        }
+        if (i % 20 != 0) continue;
+        final part = view.cropped;
+        if (sketch.crop(
+          center: part.center,
+          extent: part.size,
+          rotation: part.rotation,
+        )) {
+          final data = await pixels(sketch);
+          for (var at = 3; at < data.length; at += 4) {
+            expect(data[at], greaterThan(200));
+          }
+          sketch.undo();
+        }
+        expect(sketch.size, const Size(200, 100));
+      }
+      sketch.dispose();
+      view.dispose();
+    });
+
+    test('Rückgängig und Wiederholen über Zuschnitte hinweg', () async {
+      final sketch = Sketch.blank();
+      Stroke stroke(double y) => Stroke(
+        tool: Tool.brush,
+        size: 30,
+        color: const Color(0xFFFF0000),
+        softness: 0.5,
+        points: [Offset(100, y), Offset(300, y)],
+      );
+      final states = <(Size, List<int>, bool)>[];
+      Future<void> note() async =>
+          states.add((sketch.size, await pixels(sketch), sketch.isDirty));
+      await note();
+      sketch.commit(stroke(100));
+      await note();
+      expect(
+        sketch.crop(
+          center: const Offset(300, 200),
+          extent: const Size(500, 300),
+          rotation: 0,
+        ),
+        isTrue,
+      );
+      await note();
+      sketch.commit(stroke(200));
+      await note();
+      sketch.crop(
+        center: const Offset(250, 150),
+        extent: const Size(300, 200),
+        rotation: 0.2,
+      );
+      await note();
+      expect([for (final s in states) s.$3], [false, true, true, true, true]);
+      for (var round = 0; round < 2; round++) {
+        for (final state in states.reversed.skip(1)) {
+          sketch.undo();
+          expect(sketch.size, state.$1);
+          expect(listEquals(await pixels(sketch), state.$2), isTrue);
+          expect(sketch.isDirty, state.$3);
+        }
+        expect(sketch.canUndo, isFalse);
+        for (final state in states.skip(1)) {
+          sketch.redo();
+          expect(sketch.size, state.$1);
+          expect(listEquals(await pixels(sketch), state.$2), isTrue);
+        }
+        expect(sketch.canRedo, isFalse);
+      }
+      // Gespeichert zählt genau dieser Stand.
+      sketch.markSaved(sketch.state);
+      expect(sketch.isDirty, isFalse);
+      sketch.undo();
+      expect(sketch.isDirty, isTrue);
+      sketch.redo();
+      expect(sketch.isDirty, isFalse);
+      // Ein neuer Strich verwirft, was zurückgenommen war.
+      sketch
+        ..undo()
+        ..commit(stroke(50));
+      expect(sketch.canRedo, isFalse);
+      sketch.dispose();
     });
   });
 }

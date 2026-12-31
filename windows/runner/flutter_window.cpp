@@ -14,6 +14,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  RestorePlacement();
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface

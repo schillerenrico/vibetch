@@ -3,11 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import 'theme.dart';
 
 /// Kopf wie in Vibist: Logo, Name und Version in der Mitte, links das Menü,
-/// rechts die Einstellungen.
+/// rechts das Speichern.
 class Header extends StatelessWidget {
   final String version;
   final VoidCallback onMenu;
-  final VoidCallback onSettings;
+
+  /// `null`, solange es gerade nicht geht.
+  final VoidCallback? onSave;
 
   /// Am Menüknopf, darauf zeigt die Einführung.
   final Key? menuKey;
@@ -15,7 +17,7 @@ class Header extends StatelessWidget {
     super.key,
     required this.version,
     required this.onMenu,
-    required this.onSettings,
+    required this.onSave,
     this.menuKey,
   });
 
@@ -36,17 +38,22 @@ class Header extends StatelessWidget {
         ),
         Positioned(
           right: 6,
-          child: _button(settingsIcon, 'Einstellungen', onSettings),
+          child: _button(
+            Icons.save_outlined,
+            withKey('Speichern', 'Strg+S'),
+            onSave,
+          ),
         ),
       ],
     ),
   );
 
-  Widget _button(IconData icon, String label, VoidCallback onPressed) =>
+  Widget _button(IconData icon, String label, VoidCallback? onPressed) =>
       IconButton(
         onPressed: onPressed,
         tooltip: label,
         color: Colors.white70,
+        disabledColor: Colors.white24,
         icon: Icon(icon, size: 26),
       );
 

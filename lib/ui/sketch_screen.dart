@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui show AppExitResponse, AppExitType;
 
@@ -10,11 +11,15 @@ import '../drawing/sketch.dart';
 import '../drawing/stroke.dart';
 import '../drawing/view_transform.dart';
 import '../services/image_files.dart';
+import '../services/recent_images.dart';
 import '../services/settings.dart';
+import '../services/workspace.dart';
 import 'color_picker.dart';
+import 'crop_overlay.dart';
 import 'floating_panel.dart';
 import 'header.dart';
 import 'menu_drawer.dart';
+import 'recent_dialog.dart';
 import 'save_dialog.dart';
 import 'settings_dialog.dart';
 import 'sketch_canvas.dart';
@@ -23,13 +28,13 @@ import 'toast.dart';
 import 'tour.dart';
 import 'tour_arrow.dart';
 
-/// Verschiebbare Fenster neben den Knöpfen.
-enum _Panel { tools, size, hardness, color }
-
 /// Der einzige Bildschirm: Kopf, Zeichenfläche und Bedienung am Rand.
 class SketchScreen extends StatefulWidget {
   final String version;
   final ImageFiles files;
+
+  /// Ohne merkt sich die App keine geöffneten Bilder.
+  final RecentImages? recent;
   final String? initialPath;
 
   /// Beginnt mit der Einführung.
@@ -38,14 +43,19 @@ class SketchScreen extends StatefulWidget {
   /// Rand der Werkzeugleiste beim Start.
   final ToolbarSide toolbarSide;
   final bool toolbarVisible;
+
+  /// Stand vom letzten Mal.
+  final Workspace workspace;
   const SketchScreen({
     super.key,
     required this.version,
     required this.files,
+    this.recent,
     this.initialPath,
     this.showIntro = false,
     this.toolbarSide = ToolbarSide.right,
     this.toolbarVisible = true,
+    this.workspace = const Workspace(),
   });
 
   @override
@@ -69,6 +79,7 @@ class _SketchScreenState extends State<SketchScreen> {
   };
 
   final _scaffold = GlobalKey<ScaffoldState>();
+  late final _recent = widget.recent ?? RecentImages(null);
   final _sketch = Sketch.blank();
   final _view = ViewTransform();
   late final AppLifecycleListener _lifecycle;
@@ -78,37 +89,59 @@ class _SketchScreenState extends State<SketchScreen> {
 
   /// Die Einführung zeigt auf die Leiste, auch wenn sie sonst ausgeblendet ist.
   late bool _isTouring = widget.showIntro;
-  Tool _tool = Tool.brush;
-  HSVColor _color = HSVColor.fromColor(const Color(0xFF52A932));
+
+  /// Knöpfe, die in der Leiste fehlen.
+  late final _hiddenItems = {...widget.workspace.hiddenItems};
+  late Tool _tool = widget.workspace.tool;
+  late HSVColor _color = widget.workspace.color;
 
   /// Stellung des Größenreglers je Werkzeug.
-  final _levels = {Tool.marker: 0.45, Tool.brush: 0.2, Tool.shape: 0.2};
+  late final _levels = {...widget.workspace.levels};
 
-  /// Wird gerade Größe oder Härte geregelt? Dann steht die Vorschau mittig.
+  /// Wird gerade Größe oder Härte geregelt? Dann ist die Vorschau zu sehen.
   bool _adjusting = false;
 
   /// Sie zeigt die Härte vergrößert statt der echten Größe.
   bool _enlarged = false;
 
+  /// Mitte der Vorschau und Platz, den sie dort hat.
+  (Offset, double) _previewSpot = (Offset.zero, _hardnessPreview);
+
   /// Härte der Kante beider Pinsel: 1 ist hart, 0 ganz weich. Der Marker hat
   /// eine feste.
-  double _hardness = 1;
-
-  bool get _hasHardness => _tool != Tool.marker;
+  late double _hardness = widget.workspace.hardness;
 
   /// Ist die Pipette an? Sie ist kein Werkzeug, [_tool] bleibt gewählt.
   bool _picking = false;
 
-  /// Offene Fenster, das oberste zuletzt.
-  final _panels = <_Panel>[];
+  bool get _isCropping => _view.crop != null;
 
-  /// Verschobene Fenster bleiben als Palette offen, bis man sie schließt.
-  final _moved = <_Panel>{};
+  /// Offene Fenster, das oberste zuletzt.
+  late final _panels = [for (final p in widget.workspace.panels) p.kind];
+
+  /// Verschobene Fenster bleiben als Palette offen, bis man sie schließt. Dazu
+  /// die Ecke oben links.
+  late final _moved = {
+    for (final p in widget.workspace.panels) p.kind: ?p.position,
+  };
 
   /// Offene Fenster, die mit der Werkzeugleiste unsichtbar geworden sind.
-  final _hidden = <_Panel>{};
+  late final _hidden = {
+    for (final p in widget.workspace.panels)
+      if (p.isHidden) p.kind,
+  };
+
+  final _area = GlobalKey();
+  final _panelKeys = {for (final kind in PanelKind.values) kind: GlobalKey()};
+
+  /// Schreibt den Stand kurz nach der letzten Änderung weg.
+  Timer? _saving;
+  late String _saved = widget.workspace.encode();
 
   final _zoomLevels = MenuController();
+
+  /// Datei, in die zuletzt gespeichert wurde.
+  String? _target;
 
   /// Läuft gerade ein Dateidialog?
   bool _busy = false;
@@ -118,6 +151,16 @@ class _SketchScreenState extends State<SketchScreen> {
 
   /// Steht die Frage nach ungespeicherten Strichen schon da?
   bool _asking = false;
+
+  /// Knöpfe in der Leiste. Die Einführung zeigt alle.
+  List<ToolbarItem> get _items => [
+    for (final item in ToolbarItem.values)
+      if (_isTouring || !_hiddenItems.contains(item)) item,
+  ];
+
+  /// Ist die Werkzeugleiste zu sehen?
+  bool get _hasToolbar =>
+      (_isToolbarVisible || _isTouring) && _items.isNotEmpty;
 
   /// Der Regler reicht bis zu 15 % der längeren Bildseite, unten feiner.
   double get _size {
@@ -129,7 +172,9 @@ class _SketchScreenState extends State<SketchScreen> {
   @override
   void initState() {
     super.initState();
-    _view.show(_sketch.size);
+    _shownSize = _sketch.size;
+    _view.show(_shownSize);
+    _sketch.addListener(_followSize);
     if (widget.showIntro) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
@@ -137,7 +182,10 @@ class _SketchScreenState extends State<SketchScreen> {
         if (mounted) setState(() => _isTouring = false);
       });
     }
-    _lifecycle = AppLifecycleListener(onExitRequested: _exitRequested);
+    _lifecycle = AppLifecycleListener(
+      onExitRequested: _exitRequested,
+      onInactive: _store,
+    );
     final path = widget.initialPath;
     if (path != null) {
       _run(() async => _show(await widget.files.load(XFile(path))));
@@ -159,8 +207,48 @@ class _SketchScreenState extends State<SketchScreen> {
     }
   }
 
+  /// Fast alles hier gehört zum gemerkten Stand.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _saving?.cancel();
+    _saving = Timer(const Duration(milliseconds: 400), _store);
+  }
+
+  Future<void> _store() async {
+    _saving?.cancel();
+    final data = Workspace(
+      tool: _tool,
+      levels: _levels,
+      hardness: _hardness,
+      color: _color,
+      panels: [
+        for (final kind in _panels)
+          OpenPanel(
+            kind,
+            position: _moved[kind],
+            isHidden: _hidden.contains(kind),
+          ),
+      ],
+      hiddenItems: _hiddenItems,
+    ).encode();
+    if (data == _saved) return;
+    _saved = data;
+    await saveWorkspace(data);
+  }
+
+  /// Rückgängig und Wiederholen von Zuschnitten ändern die Bildgröße.
+  late Size _shownSize;
+  void _followSize() {
+    final size = _sketch.size;
+    if (size == _shownSize) return;
+    setState(() => _shownSize = size);
+    _view.show(size);
+  }
+
   @override
   void dispose() {
+    _saving?.cancel();
     widget.files.onHandedOver(null);
     _lifecycle.dispose();
     _sketch.dispose();
@@ -169,6 +257,7 @@ class _SketchScreenState extends State<SketchScreen> {
   }
 
   Future<ui.AppExitResponse> _exitRequested() async {
+    await _store();
     if (!_sketch.isDirty) return ui.AppExitResponse.exit;
     _guard(
       () => ServicesBinding.instance.exitApplication(ui.AppExitType.required),
@@ -180,12 +269,14 @@ class _SketchScreenState extends State<SketchScreen> {
   void _backPressed(bool didPop, Object? _) {
     if (didPop) return;
     if (_scaffold.currentState!.isDrawerOpen) return _closeMenu();
+    if (_cancelCrop()) return;
     _guard(SystemNavigator.pop);
   }
 
   /// Führt [next] aus, bei ungespeicherten Strichen erst nach Rückfrage.
   Future<void> _guard(Future<void> Function() next) async {
     if (_asking) return;
+    _cancelCrop();
     if (_sketch.isDirty) {
       _asking = true;
       final save = await askToSave(context);
@@ -213,48 +304,44 @@ class _SketchScreenState extends State<SketchScreen> {
 
   void _toast(String message, {bool isError = false}) {
     if (!mounted) return;
-    // Auf schmalen Displays bleibt eine Leiste unten in der Ecke daneben frei.
-    final isBeside =
-        _isToolbarVisible &&
-        _side.isBottomCorner &&
-        MediaQuery.sizeOf(context).width < 600;
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
-      ..showSnackBar(
-        Toast(
-          message,
-          isError: isError,
-          inset: EdgeInsets.fromLTRB(
-            isBeside && _side.isLeft ? 78 : 16,
-            8,
-            isBeside && _side.isRight ? 78 : 16,
-            _isToolbarVisible && _side == ToolbarSide.bottom
-                ? _marginBelow
-                : 60,
-          ),
-        ),
-      );
+      ..showSnackBar(Toast(message, isError: isError));
   }
 
   void _show(OpenedImage? opened) {
     if (opened == null) return;
     if (!mounted) return opened.image.dispose();
+    _recent.add(opened);
     setState(() {
+      _target = null;
       _sketch.load(opened.image, opened.path);
       _view.show(_sketch.size);
     });
   }
 
-  void _openMenu() {
-    setState(_closeUnmoved);
-    _scaffold.currentState!.openDrawer();
-  }
+  void _openMenu() => _scaffold.currentState!.openDrawer();
 
   void _closeMenu() => _scaffold.currentState?.closeDrawer();
 
   void _open() {
     _closeMenu();
     _guard(() => _run(() async => _show(await widget.files.open())));
+  }
+
+  Future<void> _openRecent() async {
+    _closeMenu();
+    final item = await showRecentDialog(context, _recent);
+    if (item == null || !mounted) return;
+    await _guard(
+      () => _run(() async {
+        if (!await _recent.exists(item)) {
+          await _recent.remove(item);
+          throw UserMessageException('${item.name} gibt es dort nicht mehr');
+        }
+        _show(await widget.files.load(XFile(item.path)));
+      }),
+    );
   }
 
   void _drop(DropDoneDetails details) {
@@ -266,19 +353,29 @@ class _SketchScreenState extends State<SketchScreen> {
     _guard(() => _run(() async => _show(await widget.files.load(file))));
   }
 
-  /// Liefert, ob gespeichert wurde.
-  Future<bool> _save() async {
+  void _saveAs() => _save(asNew: true);
+
+  /// Liefert, ob gespeichert wurde. Nach dem ersten Mal geht es ohne Frage in
+  /// dieselbe Datei, außer mit [asNew]. Beim Zuschneiden steht noch nicht fest,
+  /// was ins Bild kommt.
+  Future<bool> _save({bool asNew = false}) async {
     _closeMenu();
+    if (_isCropping) return false;
     var saved = false;
     await _run(() async {
-      final top = _sketch.top;
+      final state = _sketch.state;
       final image = await _sketch.render();
       try {
-        final message = await widget.files.save(image, source: _sketch.path);
-        if (message == null || !mounted) return;
-        _sketch.markSaved(top);
+        final result = await widget.files.save(
+          image,
+          source: _sketch.path,
+          target: asNew ? null : _target,
+        );
+        if (result == null || !mounted) return;
+        _target = result.path;
+        _sketch.markSaved(state);
         saved = true;
-        _toast(message);
+        _toast(result.message);
       } finally {
         image.dispose();
       }
@@ -286,26 +383,105 @@ class _SketchScreenState extends State<SketchScreen> {
     return saved;
   }
 
-  void _selectTool(Tool tool) => setState(() {
-    _tool = tool;
-    _picking = false;
-    _adjusting = false;
-    if (_closesByItself(_Panel.tools)) _panels.remove(_Panel.tools);
-  });
+  void _selectTool(Tool tool) {
+    _cancelCrop();
+    setState(() {
+      _tool = tool;
+      _picking = false;
+      _adjusting = false;
+      if (_closesByItself(PanelKind.tools)) _panels.remove(PanelKind.tools);
+    });
+  }
 
-  void _startAdjusting({required bool enlarged}) => setState(() {
-    _adjusting = true;
-    _enlarged = enlarged;
-  });
+  void _startAdjusting({required bool enlarged}) {
+    final spot = _findPreviewSpot();
+    setState(() {
+      _adjusting = true;
+      _enlarged = enlarged;
+      _previewSpot = spot;
+    });
+  }
+
+  void _startCrop() {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    _sketch.cancel();
+    setState(() {
+      _picking = false;
+      _adjusting = false;
+      _closeUnmoved();
+      _view.startCrop();
+    });
+  }
+
+  /// Liefert, ob gerade zugeschnitten wurde.
+  bool _cancelCrop() {
+    if (!_isCropping) return false;
+    setState(_view.cancelCrop);
+    return true;
+  }
+
+  void _applyCrop() {
+    final part = _view.cropped;
+    final hasChanged = _sketch.crop(
+      center: part.center,
+      extent: part.size,
+      rotation: part.rotation,
+    );
+    if (!hasChanged) {
+      _cancelCrop();
+      return;
+    }
+    // Auch bei gleicher Größe, etwa auf den Kopf gestellt, wieder ganz zeigen.
+    setState(() => _view.show(_sketch.size));
+  }
+
+  void _toggleCrop() {
+    if (!_cancelCrop()) _startCrop();
+  }
+
+  void _undo() {
+    if (!_cancelCrop()) _sketch.undo();
+  }
+
+  void _redo() {
+    if (!_isCropping) _sketch.redo();
+  }
+
+  /// Schaltet einen Knopf der Leiste ein oder aus. Sein offenes Fenster bleibt
+  /// stehen, wo es ist.
+  void _showItem(ToolbarItem item, bool isShown) {
+    final panel = item.panel;
+    final place = isShown || panel == null ? null : _placeOf(panel);
+    setState(() {
+      if (isShown) {
+        _hiddenItems.remove(item);
+        return;
+      }
+      _hiddenItems.add(item);
+      if (panel != null && place != null) {
+        _moved.putIfAbsent(panel, () => place.topLeft);
+      }
+    });
+  }
+
+  /// Wo ein offenes Fenster in der Zeichenfläche liegt.
+  Rect? _placeOf(PanelKind panel) {
+    final box = _panelKeys[panel]!.currentContext?.findRenderObject();
+    if (box is! RenderBox) return null;
+    final area = _area.currentContext!.findRenderObject();
+    return box.localToGlobal(Offset.zero, ancestor: area) & box.size;
+  }
 
   void _openSettings() {
-    setState(_closeUnmoved);
+    _closeMenu();
     showSettingsDialog(
       context,
       toolbarSide: _side,
       onToolbarSide: _placeAt,
       toolbarVisible: _isToolbarVisible,
       onToolbarVisible: _showToolbar,
+      hiddenItems: _hiddenItems,
+      onItem: _showItem,
     );
   }
 
@@ -325,7 +501,7 @@ class _SketchScreenState extends State<SketchScreen> {
         // Ein inzwischen per Taste geöffnetes Fenster hat Vorrang.
         if (_panels.any(_closesByItself)) {
           _panels.removeWhere(
-            (panel) => _hidden.contains(panel) && !_moved.contains(panel),
+            (panel) => _hidden.contains(panel) && !_moved.containsKey(panel),
           );
         }
         _hidden.clear();
@@ -338,28 +514,38 @@ class _SketchScreenState extends State<SketchScreen> {
     }
   }
 
-  void _toggle(_Panel panel) => setState(() {
-    // Jeder andere Menüpunkt löst die Pipette ab.
-    _picking = false;
-    // Unsichtbar holt die Taste es nur wieder hervor, wo es war.
-    final wasHidden = _hidden.contains(panel);
-    if (!_panels.remove(panel) || wasHidden) {
-      _closeUnmoved();
-      _panels.add(panel);
+  void _toggle(PanelKind panel) {
+    // Beim Zuschneiden sind auch die verschobenen Fenster ausgeblendet. Der
+    // Knopf holt seins hervor, statt es zu schließen.
+    if (_cancelCrop() && _panels.contains(panel) && !_hidden.contains(panel)) {
+      return;
     }
-    if (!_hidden.remove(panel)) _moved.remove(panel);
-  });
+    setState(() {
+      // Jeder andere Menüpunkt löst die Pipette ab.
+      _picking = false;
+      // Unsichtbar holt die Taste es nur wieder hervor, wo es war.
+      final wasHidden = _hidden.contains(panel);
+      if (!_panels.remove(panel) || wasHidden) {
+        _closeUnmoved();
+        _panels.add(panel);
+      }
+      if (!_hidden.remove(panel)) _moved.remove(panel);
+    });
+  }
 
   /// Nicht verschobene Fenster schließen sich, sobald es woanders weitergeht.
-  bool _closesByItself(_Panel panel) =>
-      !_moved.contains(panel) && !_hidden.contains(panel);
+  bool _closesByItself(PanelKind panel) =>
+      !_moved.containsKey(panel) && !_hidden.contains(panel);
 
   void _closeUnmoved() => _panels.removeWhere(_closesByItself);
 
-  void _togglePipette() => setState(() {
-    _picking = !_picking;
-    if (_picking) _closeUnmoved();
-  });
+  void _togglePipette() {
+    _cancelCrop();
+    setState(() {
+      _picking = !_picking;
+      if (_picking) _closeUnmoved();
+    });
+  }
 
   /// Ein Klick ins Bild schließt die Zoomstufen oder alle Fenster, die nicht
   /// verschoben wurden.
@@ -374,7 +560,7 @@ class _SketchScreenState extends State<SketchScreen> {
     return true;
   }
 
-  void _raise(_Panel panel) {
+  void _raise(PanelKind panel) {
     if (_panels.last == panel) return;
     setState(() {
       _panels
@@ -397,7 +583,7 @@ class _SketchScreenState extends State<SketchScreen> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _sketch,
     builder: (context, child) => PopScope(
-      canPop: !_sketch.isDirty,
+      canPop: !_sketch.isDirty && !_isCropping,
       onPopInvokedWithResult: _backPressed,
       child: child!,
     ),
@@ -408,15 +594,18 @@ class _SketchScreenState extends State<SketchScreen> {
     bindings: {
       const SingleActivator(LogicalKeyboardKey.keyO, control: true): _open,
       const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-      const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
-          _sketch.undo,
-      const SingleActivator(LogicalKeyboardKey.keyY, control: true):
-          _sketch.redo,
+      const SingleActivator(
+        LogicalKeyboardKey.keyS,
+        control: true,
+        shift: true,
+      ): _saveAs,
+      const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _undo,
+      const SingleActivator(LogicalKeyboardKey.keyY, control: true): _redo,
       const SingleActivator(
         LogicalKeyboardKey.keyZ,
         control: true,
         shift: true,
-      ): _sketch.redo,
+      ): _redo,
       const SingleActivator(LogicalKeyboardKey.digit0, control: true):
           _view.reset,
       const SingleActivator(LogicalKeyboardKey.numpad0, control: true):
@@ -433,17 +622,20 @@ class _SketchScreenState extends State<SketchScreen> {
         LogicalKeyboardKey.keyC,
         includeRepeats: false,
       ): () =>
-          _toggle(_Panel.color),
-      const SingleActivator(
+          _toggle(PanelKind.color),
+      for (final key in const [
         LogicalKeyboardKey.keyS,
-        includeRepeats: false,
-      ): () =>
-          _toggle(_Panel.size),
-      const SingleActivator(
         LogicalKeyboardKey.keyH,
-        includeRepeats: false,
-      ): () =>
-          _toggle(_Panel.hardness),
+      ])
+        SingleActivator(key, includeRepeats: false): () =>
+            _toggle(PanelKind.stroke),
+      const SingleActivator(LogicalKeyboardKey.keyZ, includeRepeats: false):
+          _toggleCrop,
+      if (_isCropping) ...{
+        const SingleActivator(LogicalKeyboardKey.escape): _cancelCrop,
+        const SingleActivator(LogicalKeyboardKey.enter): _applyCrop,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): _applyCrop,
+      },
     },
     child: Focus(
       autofocus: true,
@@ -451,7 +643,10 @@ class _SketchScreenState extends State<SketchScreen> {
         key: _scaffold,
         drawer: MenuDrawer(
           onOpen: _busy ? null : _open,
-          onSave: _busy ? null : _save,
+          onRecent: _busy ? null : _openRecent,
+          onSave: _busy || _isCropping ? null : _save,
+          onSaveAs: _busy || _isCropping ? null : _saveAs,
+          onSettings: _openSettings,
         ),
         // Ein Strich vom linken Rand aus soll zeichnen, nicht das Menü öffnen.
         drawerEnableOpenDragGesture: false,
@@ -469,7 +664,7 @@ class _SketchScreenState extends State<SketchScreen> {
                   version: widget.version,
                   menuKey: _tourKeys[TourTarget.menu],
                   onMenu: _openMenu,
-                  onSettings: _openSettings,
+                  onSave: _busy || _isCropping ? null : _save,
                 ),
                 Expanded(child: LayoutBuilder(builder: _buildArea)),
               ],
@@ -486,8 +681,10 @@ class _SketchScreenState extends State<SketchScreen> {
       area,
       MediaQuery.devicePixelRatioOf(context),
       margin: _imageMargin(area),
+      cropMargin: _cropMargin(area),
     );
     return Stack(
+      key: _area,
       children: [
         Positioned.fill(
           child: SketchCanvas(
@@ -497,6 +694,7 @@ class _SketchScreenState extends State<SketchScreen> {
             size: _size,
             color: _color.toColor(),
             softness: 1 - _hardness,
+            isCropping: _isCropping,
             onPick: _picking ? _picked : null,
             onPress: _dismissPanels,
           ),
@@ -511,43 +709,52 @@ class _SketchScreenState extends State<SketchScreen> {
                 listenable: _view,
                 builder: (context, _) => CustomPaint(
                   painter: _SizePreview(
-                    _enlarged ? _hardnessPreview : _size * _view.scale,
+                    _enlarged ? _previewSpot.$2 : _size * _view.scale,
                     isMarker: _tool == Tool.marker,
                     softness: 1 - _hardness,
-                    shift: _previewShift(area),
+                    center: _previewSpot.$1,
                   ),
                 ),
               ),
             ),
           ),
         ),
-        if (_isToolbarVisible || _isTouring) _placeToolbar(area),
-        Positioned(left: 10, bottom: 8, child: _history()),
-        _placeZoom(area.width),
-        Positioned(
-          right: 10,
-          bottom: 8,
-          child: _dimBar(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(
-              children: [
-                _quiet(
-                  visibilityIcon(_isToolbarVisible),
-                  _isToolbarVisible
-                      ? 'Werkzeugleiste ausblenden'
-                      : 'Werkzeugleiste einblenden',
-                  () => _showToolbar(!_isToolbarVisible),
-                ),
-                _quiet(
-                  toolbarIcon,
-                  'Werkzeugleiste im Uhrzeigersinn versetzen',
-                  _isToolbarVisible ? () => _placeAt(_side.next) : null,
-                ),
-              ],
+        if (_isCropping) Positioned.fill(child: CropFrame(view: _view)),
+        if (_hasToolbar) _placeToolbar(area),
+        if (_isCropping)
+          _placeCropButtons()
+        else ...[
+          Positioned(left: 10, bottom: 8, child: _history()),
+          _placeZoom(area.width),
+          Positioned(
+            right: 10,
+            bottom: 8,
+            child: _dimBar(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                children: [
+                  _quiet(
+                    visibilityIcon(_hasToolbar),
+                    _hasToolbar
+                        ? 'Werkzeugleiste ausblenden'
+                        : 'Werkzeugleiste einblenden',
+                    // Ohne ausgewählte Werkzeuge gibt es nichts einzublenden.
+                    _items.isEmpty
+                        ? null
+                        : () => _showToolbar(!_isToolbarVisible),
+                  ),
+                  _quiet(
+                    toolbarIcon,
+                    'Werkzeugleiste im Uhrzeigersinn versetzen',
+                    _hasToolbar ? () => _placeAt(_side.next) : null,
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
+        ],
         for (final panel in _panels) _buildPanel(panel, area),
+        if (_isCropping) Positioned.fill(child: CropHandles(view: _view)),
         if (_dropping)
           Positioned.fill(
             child: IgnorePointer(
@@ -571,22 +778,22 @@ class _SketchScreenState extends State<SketchScreen> {
     );
   }
 
-  Widget _buildPanel(_Panel panel, Size area) => FloatingPanel(
+  Widget _buildPanel(PanelKind panel, Size area) => FloatingPanel(
     key: ValueKey(panel),
-    anchor: (area, size) => _besideButton(area, size, switch (panel) {
-      _Panel.tools => 0,
-      _Panel.size => 1,
-      _Panel.hardness => 2,
-      _Panel.color => 4,
-    }),
-    onMoved: () => _moved.add(panel),
+    panelKey: _panelKeys[panel]!,
+    anchor: (area, size) => _besideButton(
+      area,
+      size,
+      _items.indexWhere((item) => item.panel == panel),
+    ),
+    position: _moved[panel],
+    onMoved: (position) => setState(() => _moved[panel] = position),
     onTouched: () => _raise(panel),
-    isVisible: !_hidden.contains(panel),
+    isVisible: !_hidden.contains(panel) && !_isCropping,
     child: switch (panel) {
-      _Panel.tools => _toolChoice(),
-      _Panel.size => _sizeSlider(_sliderHeight(area)),
-      _Panel.hardness => _hardnessSlider(_sliderHeight(area)),
-      _Panel.color => ColorPicker(
+      PanelKind.tools => _toolChoice(),
+      PanelKind.stroke => _strokeSliders(area),
+      PanelKind.color => ColorPicker(
         color: _color,
         // Auf Handys schmal genug für den Platz neben einer seitlichen Leiste.
         width: math.min(350, area.width - 84),
@@ -596,13 +803,13 @@ class _SketchScreenState extends State<SketchScreen> {
     },
   );
 
-  static const _buttonCount = 5;
   static const _buttonSize = 48.0;
   static const _buttonGap = 6.0;
   static const _barPadding = 5.0;
-  static const _barLength =
-      _buttonCount * (_buttonSize + _buttonGap) - _buttonGap + 2 * _barPadding;
   static const _barThickness = _buttonSize + 2 * _barPadding;
+
+  double get _barLength =>
+      _items.length * (_buttonSize + _buttonGap) - _buttonGap + 2 * _barPadding;
 
   /// Höhe der Reihe ganz unten mit Rückgängig, Zoom und dem Platz der Leiste.
   static const _bottomRow = 66.0;
@@ -613,7 +820,9 @@ class _SketchScreenState extends State<SketchScreen> {
 
   /// Auf niedrigen Displays rückt die Leiste am Seitenrand hoch, sonst läge sie
   /// auf der Reihe unten.
-  static double _lift(double height) => height < 390 ? _bottomRow : 0;
+  static double _lift(double height) => _isLow(height) ? _bottomRow : 0;
+
+  static bool _isLow(double height) => height < 390;
 
   /// Mittig zwischen den Knöpfen links und rechts, der Regler nimmt den Platz,
   /// der bleibt.
@@ -654,7 +863,7 @@ class _SketchScreenState extends State<SketchScreen> {
         left: 10,
         right: 10,
         top: isTop ? 10 : null,
-        bottom: isTop ? null : _bottomRow,
+        bottom: isTop ? null : _belowBar(area, isCropping: _isCropping),
         child: bar,
       );
     }
@@ -665,6 +874,26 @@ class _SketchScreenState extends State<SketchScreen> {
       top: top,
       bottom: bottom,
       child: bar,
+    );
+  }
+
+  /// Beim Zuschneiden ist die Reihe unten leer. Auf niedrigen Displays nimmt
+  /// eine waagerechte Leiste dann ihren Platz, damit der Rahmen größer wird.
+  double _belowBar(Size area, {required bool isCropping}) =>
+      isCropping && _isLow(area.height) ? 10 : _bottomRow;
+
+  /// Die Knöpfe zum Zuschneiden sitzen unten, außer dort ist die Leiste.
+  bool get _areCropButtonsAbove => _hasToolbar && _side == ToolbarSide.bottom;
+
+  /// Platz für die Bedienung und die Anfasser um den Rahmen.
+  EdgeInsets _cropMargin(Size area) {
+    const edge = 24.0, beside = 10 + _barThickness + 18;
+    final isAbove = _areCropButtonsAbove;
+    return EdgeInsets.fromLTRB(
+      _hasToolbar && _side.isLeft ? beside : edge,
+      isAbove || (_hasToolbar && _side == ToolbarSide.top) ? beside : edge,
+      _hasToolbar && _side.isRight ? beside : edge,
+      isAbove ? _belowBar(area, isCropping: true) + _barThickness + 18 : beside,
     );
   }
 
@@ -699,36 +928,57 @@ class _SketchScreenState extends State<SketchScreen> {
   static double _panelSpace(Size area) =>
       area.height - _marginAbove - _bottomRow;
 
-  static double _sliderHeight(Size area) =>
-      (_panelSpace(area) - 90).clamp(80, 150);
-
-  /// Rückt die Vorschau aus der Mitte, wo dort das Fenster mit dem Regler läge.
-  Offset _previewShift(Size area) {
-    final isNarrow = area.width < 600;
-    if (!_side.isHorizontal) {
-      if (!isNarrow) return Offset.zero;
-      return Offset(_side.isRight ? -86 : 86, 0);
+  /// Freier Platz für die Vorschau: die Mitte oder, wo dort das Fenster mit den
+  /// Reglern liegt, die größte Fläche daneben.
+  (Offset, double) _findPreviewSpot() {
+    final area = (_area.currentContext!.findRenderObject()! as RenderBox).size;
+    final middle = area.center(Offset.zero);
+    final panel = _placeOf(PanelKind.stroke);
+    final wanted = Rect.fromCircle(
+      center: middle,
+      radius: _hardnessPreview / 2 + 8,
+    );
+    if (panel == null || !panel.overlaps(wanted)) {
+      return (middle, _hardnessPreview);
     }
-    if (!isNarrow) return const Offset(225, 0);
-    final panel = _sliderHeight(area) + 76;
-    final middle = _side == ToolbarSide.top
-        ? (_marginAbove + panel + area.height - _bottomRow) / 2
-        : (area.height - _marginBelow - panel) / 2;
-    return Offset(0, middle - area.height / 2);
+    final free = Rect.fromLTRB(
+      _hasToolbar && _side.isLeft ? 68 : 0,
+      _hasToolbar && _side == ToolbarSide.top ? _marginAbove - 10 : 0,
+      area.width - (_hasToolbar && _side.isRight ? 68 : 0),
+      area.height -
+          (_hasToolbar && _side == ToolbarSide.bottom
+              ? _marginBelow - 10
+              : _bottomRow - 10),
+    );
+    var best = free;
+    var room = 0.0;
+    for (final part in [
+      Rect.fromLTRB(free.left, free.top, panel.left, free.bottom),
+      Rect.fromLTRB(panel.right, free.top, free.right, free.bottom),
+      Rect.fromLTRB(free.left, free.top, free.right, panel.top),
+      Rect.fromLTRB(free.left, panel.bottom, free.right, free.bottom),
+    ]) {
+      final least = math.min(part.width, part.height);
+      if (least > room) (best, room) = (part, least);
+    }
+    return (best.center, (room - 16).clamp(40, _hardnessPreview));
   }
 
   /// Neben dem Knopf mit der Nummer [index], zur Bildmitte hin. Reicht der
-  /// Platz nicht für alle Knöpfe, sind sie verkleinert.
+  /// Platz nicht für alle Knöpfe, sind sie verkleinert. Ohne Knopf, bei -1,
+  /// mittig neben der Leiste.
   Offset _besideButton(Size area, Size panel, int index) {
     final (top, bottom) = _barMargin(area);
+    final count = _items.length;
     final length = math.min(
       _barLength,
       _side.isHorizontal ? area.width - 20 : area.height - top - bottom,
     );
-    final along =
-        (index - (_buttonCount - 1) / 2) *
-        (_buttonSize + _buttonGap) *
-        (length / _barLength);
+    final along = index < 0
+        ? 0.0
+        : (index - (count - 1) / 2) *
+              (_buttonSize + _buttonGap) *
+              (length / _barLength);
     if (_side.isHorizontal) {
       final x = (area.width - panel.width) / 2 + along;
       return Offset(
@@ -760,84 +1010,110 @@ class _SketchScreenState extends State<SketchScreen> {
     child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
   );
 
-  Widget _sizeSlider(double height) => _panelSlider(
-    height,
-    key: const ValueKey('size'),
-    value: _levels[_tool]!,
-    label: '${_size.round()} px',
-    enlarged: false,
-    onChanged: (value) => setState(() => _levels[_tool] = value),
-  );
+  /// Inhalt des Fensters für Größe und Härte. Beim Marker ist die Härte ohne
+  /// Wirkung und deshalb ausgegraut.
+  Widget _strokeSliders(Size area) {
+    final space = _panelSpace(area);
+    // Auf niedrigen Displays zählt jeder Punkt für die Regler.
+    final isTight = space < 200;
+    final height = (space - (isTight ? 80 : 98)).clamp(76.0, 150.0);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const PanelGrip(),
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            4,
+            isTight ? 9 : 14,
+            14,
+            isTight ? 9 : 14,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 10,
+            children: [
+              _panelSlider(
+                height,
+                gap: isTight ? 14 : 18,
+                key: const ValueKey('size'),
+                title: 'Größe',
+                value: _levels[_tool]!,
+                label: '${_size.round()} px',
+                enlarged: false,
+                onChanged: (value) => setState(() => _levels[_tool] = value),
+              ),
+              _panelSlider(
+                height,
+                gap: isTight ? 14 : 18,
+                key: const ValueKey('hardness'),
+                title: 'Härte',
+                value: _hardness,
+                label: '${(_hardness * 100).round()} %',
+                enlarged: true,
+                onChanged: _tool == Tool.marker
+                    ? null
+                    : (value) => setState(() => _hardness = value),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 
-  /// Beim Marker ohne Wirkung und deshalb ausgegraut.
-  Widget _hardnessSlider(double height) => _panelSlider(
-    height,
-    key: const ValueKey('hardness'),
-    value: _hardness,
-    label: '${(_hardness * 100).round()} %',
-    enlarged: true,
-    onChanged: _hasHardness
-        ? (value) => setState(() => _hardness = value)
-        : null,
-  );
-
-  /// Inhalt der Fenster für Größe und Härte. Ohne [onChanged] ist der Regler
-  /// ausgegraut, am Anfasser lässt sich das Fenster trotzdem verschieben.
+  /// Ein Regler mit Überschrift und Wert. Ohne [onChanged] ist er ausgegraut.
   Widget _panelSlider(
     double height, {
+    required double gap,
     required Key key,
+    required String title,
     required double value,
     required String label,
     required bool enlarged,
     required ValueChanged<double>? onChanged,
-  }) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      const PanelGrip(),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 24, 16, 14),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 18,
-          children: [
-            SizedBox(
-              width: 32,
-              height: height,
-              child: RotatedBox(
-                quarterTurns: 3,
-                child: SliderTheme(
-                  data: sliderTheme,
-                  child: Slider(
-                    key: key,
-                    padding: EdgeInsets.zero,
-                    value: value,
-                    semanticFormatterCallback: (_) => label,
-                    onChangeStart: (_) => _startAdjusting(enlarged: enlarged),
-                    onChanged: onChanged,
-                    onChangeEnd: (_) => setState(() => _adjusting = false),
-                  ),
-                ),
-              ),
-            ),
-            SizedBox(
-              // Fest, damit das Fenster beim Regeln nicht zuckt.
-              width: 54,
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                softWrap: false,
-                style: textStyle(
-                  13,
-                  weight: 700,
-                  color: onChanged == null ? Colors.white30 : Palette.muted,
-                ),
-              ),
-            ),
-          ],
-        ),
+  }) {
+    Widget text(String text, Color color) => Text(
+      text,
+      textAlign: TextAlign.center,
+      softWrap: false,
+      style: textStyle(
+        13,
+        weight: 700,
+        color: onChanged == null ? Colors.white30 : color,
       ),
-    ],
-  );
+    );
+    return SizedBox(
+      // Fest, damit das Fenster beim Regeln nicht zuckt.
+      width: 54,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: gap,
+        children: [
+          text(title, Palette.text),
+          SizedBox(
+            width: 32,
+            height: height,
+            child: RotatedBox(
+              quarterTurns: 3,
+              child: SliderTheme(
+                data: sliderTheme,
+                child: Slider(
+                  key: key,
+                  padding: EdgeInsets.zero,
+                  value: value,
+                  semanticFormatterCallback: (_) => label,
+                  onChangeStart: (_) => _startAdjusting(enlarged: enlarged),
+                  onChanged: onChanged,
+                  onChangeEnd: (_) => setState(() => _adjusting = false),
+                ),
+              ),
+            ),
+          ),
+          text(label, Palette.muted),
+        ],
+      ),
+    );
+  }
 
   Widget _toolButtons() => _bar(
     padding: const EdgeInsets.all(_barPadding),
@@ -845,55 +1121,89 @@ class _SketchScreenState extends State<SketchScreen> {
       direction: _side.isHorizontal ? Axis.horizontal : Axis.vertical,
       mainAxisSize: MainAxisSize.min,
       spacing: _buttonGap,
-      children: [
-        _menuButton(
-          key: const ValueKey('tool-button'),
-          tooltip: 'Werkzeug',
-          isActive: _panels.contains(_Panel.tools),
-          onPressed: () => _toggle(_Panel.tools),
-          icon: Icon(toolIcons[_tool], size: 26),
-        ),
-        _menuButton(
-          key: const ValueKey('size-button'),
-          tooltip: withKey('Größe', 'S'),
-          isActive: _panels.contains(_Panel.size),
-          onPressed: () => _toggle(_Panel.size),
-          icon: const Icon(sizeIcon, size: 26),
-        ),
-        _menuButton(
-          key: const ValueKey('hardness-button'),
-          tooltip: withKey('Härte', 'H'),
-          isActive: _panels.contains(_Panel.hardness),
-          onPressed: () => _toggle(_Panel.hardness),
-          icon: Icon(
-            hardnessIcon,
-            size: 26,
-            color: _hasHardness ? null : Colors.white30,
+      children: [for (final item in _items) _itemButton(item)],
+    ),
+  );
+
+  Widget _itemButton(ToolbarItem item) {
+    final (key, shortcut, onPressed) = switch (item) {
+      ToolbarItem.tools => (
+        'tool-button',
+        null,
+        () => _toggle(PanelKind.tools),
+      ),
+      ToolbarItem.stroke => (
+        'stroke-button',
+        'S',
+        () => _toggle(PanelKind.stroke),
+      ),
+      ToolbarItem.crop => ('crop-button', 'Z', _toggleCrop),
+      ToolbarItem.pipette => ('pipette-button', 'I', _togglePipette),
+      ToolbarItem.color => (
+        'color-button',
+        'C',
+        () => _toggle(PanelKind.color),
+      ),
+    };
+    return _menuButton(
+      key: ValueKey(key),
+      tooltip: shortcut == null ? 'Werkzeug' : withKey(item.label, shortcut),
+      isActive: switch (item) {
+        ToolbarItem.crop => _isCropping,
+        ToolbarItem.pipette => _picking,
+        _ => _panels.contains(item.panel) && !_isCropping,
+      },
+      onPressed: onPressed,
+      icon: switch (item) {
+        ToolbarItem.tools => Icon(toolIcons[_tool], size: 26),
+        ToolbarItem.color => Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: _color.toColor(),
+            border: Border.all(color: Colors.white, width: 2),
           ),
         ),
-        _menuButton(
-          key: const ValueKey('pipette-button'),
-          tooltip: withKey('Pipette', 'I'),
-          isActive: _picking,
-          onPressed: _togglePipette,
-          icon: const Icon(Icons.colorize_rounded, size: 26),
-        ),
-        _menuButton(
-          key: const ValueKey('color-button'),
-          tooltip: withKey('Farbe', 'C'),
-          isActive: _panels.contains(_Panel.color),
-          onPressed: () => _toggle(_Panel.color),
-          icon: Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: _color.toColor(),
-              border: Border.all(color: Colors.white, width: 2),
+        _ => Icon(itemIcons[item], size: 26),
+      },
+    );
+  }
+
+  Widget _placeCropButtons() => Positioned(
+    left: 0,
+    right: 0,
+    top: _areCropButtonsAbove ? 10 : null,
+    bottom: _areCropButtonsAbove ? null : 10,
+    child: Align(
+      heightFactor: 1,
+      child: _bar(
+        padding: const EdgeInsets.all(_barPadding),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 14,
+          children: [
+            _menuButton(
+              key: const ValueKey('crop-cancel'),
+              tooltip: withKey('Abbrechen', 'Esc'),
+              isActive: false,
+              onPressed: _cancelCrop,
+              icon: const Icon(Icons.close_rounded, size: 28),
             ),
-          ),
+            _menuButton(
+              key: const ValueKey('crop-apply'),
+              tooltip: withKey('Übernehmen', 'Enter'),
+              isActive: false,
+              onPressed: _applyCrop,
+              icon: const Icon(
+                Icons.check_rounded,
+                size: 28,
+                color: Palette.accent,
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     ),
   );
 
@@ -945,12 +1255,12 @@ class _SketchScreenState extends State<SketchScreen> {
           _quiet(
             Icons.undo_rounded,
             withKey('Rückgängig', 'Strg+Z'),
-            _sketch.canUndo ? _sketch.undo : null,
+            _sketch.canUndo ? _undo : null,
           ),
           _quiet(
             Icons.redo_rounded,
             withKey('Wiederholen', 'Strg+Y'),
-            _sketch.canRedo ? _sketch.redo : null,
+            _sketch.canRedo ? _redo : null,
           ),
         ],
       ),
@@ -1089,25 +1399,23 @@ class _SketchScreenState extends State<SketchScreen> {
   );
 }
 
-/// Vorschau in der Mitte: ein Tupfer mit Größe und Härte, beim Marker in
+/// Vorschau beim Regeln: ein Tupfer mit Größe und Härte, beim Marker in
 /// der Form seiner Spitze.
 class _SizePreview extends CustomPainter {
   final double diameter;
   final bool isMarker;
   final double softness;
 
-  /// Abstand von der Mitte.
-  final Offset shift;
+  final Offset center;
   const _SizePreview(
     this.diameter, {
     required this.isMarker,
     required this.softness,
-    required this.shift,
+    required this.center,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = size.center(shift);
     Stroke(
       tool: isMarker ? Tool.marker : Tool.brush,
       size: diameter,
@@ -1129,6 +1437,6 @@ class _SizePreview extends CustomPainter {
   bool shouldRepaint(_SizePreview old) =>
       old.diameter != diameter ||
       old.isMarker != isMarker ||
-      old.shift != shift ||
+      old.center != center ||
       old.softness != softness;
 }

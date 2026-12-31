@@ -52,6 +52,8 @@ class MainActivity : FlutterActivity() {
                         handedOver = null
                         if (uri == null) result.success(null) else inBackground(result) { read(uri) }
                     }
+                    // Außerhalb der Datensicherung, damit geöffnete Bilder das Gerät nicht verlassen.
+                    "privateFolder" -> result.success(noBackupFilesDir.path)
                     else -> result.notImplemented()
                 }
             }

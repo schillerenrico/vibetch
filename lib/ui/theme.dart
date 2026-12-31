@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../drawing/stroke.dart';
+import '../services/workspace.dart';
 
 /// Farben der App, bis auf den Akzent dieselben Töne wie in Vibify und Vibess.
 abstract final class Palette {
@@ -29,8 +30,14 @@ const toolIcons = {
   Tool.shape: Icons.interests_rounded,
 };
 
-const sizeIcon = Icons.line_weight_rounded;
-const hardnessIcon = Icons.blur_circular_rounded;
+const itemIcons = {
+  ToolbarItem.tools: Icons.brush_rounded,
+  ToolbarItem.stroke: Icons.line_weight_rounded,
+  ToolbarItem.crop: Icons.crop_rounded,
+  ToolbarItem.pipette: Icons.colorize_rounded,
+  ToolbarItem.color: Icons.palette_rounded,
+};
+
 const settingsIcon = Icons.settings_outlined;
 
 /// Zeigt, ob die Werkzeugleiste gerade zu sehen ist.

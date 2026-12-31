@@ -2,22 +2,15 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
-/// Kurze Meldung über den Reglern unten, gezeigt über `ScaffoldMessenger`.
+/// Kurze Meldung, gezeigt über `ScaffoldMessenger`. Steht immer direkt über den
+/// kleinen Knöpfen unten, auch wenn sie dort Leiste oder Fenster verdeckt.
 /// Gleitet wie in Vibify sichtbar hinein und hinaus; die [SnackBar] von Flutter
 /// blendet dafür zu kurz.
 class Toast extends SnackBar {
   final String message;
   final bool isError;
-
-  /// Abstand zum Rand, damit die Bedienung frei bleibt.
-  final EdgeInsets inset;
-  Toast(
-    this.message, {
-    super.key,
-    this.isError = false,
-    this.inset = const EdgeInsets.fromLTRB(16, 8, 16, 60),
-    super.animation,
-  }) : super(content: Text(message));
+  Toast(this.message, {super.key, this.isError = false, super.animation})
+    : super(content: Text(message));
 
   /// So verbindet Flutter die Meldung mit dem Ein- und Ausblenden.
   @override
@@ -26,7 +19,6 @@ class Toast extends SnackBar {
         message,
         key: key ?? fallbackKey,
         isError: isError,
-        inset: inset,
         animation: newAnimation,
       );
 
@@ -58,7 +50,7 @@ class _ToastState extends State<SnackBar> {
       child: SlideTransition(
         position: _offset,
         child: Padding(
-          padding: toast.inset,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 60),
           child: Center(
             heightFactor: 1,
             child: Dismissible(

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../drawing/stroke.dart';
 import '../services/settings.dart';
+import '../services/workspace.dart';
 import 'theme.dart';
 import 'tour_arrow.dart';
 import 'vibi.dart';
@@ -39,12 +40,13 @@ List<Speech> _introduction() {
       title: 'Willkommen bei Vibetch',
       text: keys
           ? 'Ich bin Vibi Ross und zeige dir kurz das Wichtigste. Im Menü oben '
-                'links kannst du Bilder öffnen und speichern, oder du ziehst '
-                'eins ins Fenster. Ohne Bild zeichnest du auf dem leeren Blatt.'
+                'links öffnest du Bilder, oder du ziehst eins ins Fenster. Ohne '
+                'Bild zeichnest du auf dem leeren Blatt. Schnell speichern '
+                'kannst du oben rechts.'
           : 'Ich bin Vibi Ross und zeige dir kurz das Wichtigste. Im Menü oben '
-                'links kannst du Bilder öffnen und speichern, ohne Bild '
-                'zeichnest du auf dem leeren Blatt. Gezeichnet wird mit einem '
-                'Finger oder Stift.',
+                'links öffnest du Bilder, ohne Bild zeichnest du auf dem leeren '
+                'Blatt. Gezeichnet wird mit einem Finger oder Stift. '
+                'Schnell speichern kannst du oben rechts.',
     ),
     Speech(
       pose: VibiPose.pointing,
@@ -54,15 +56,17 @@ List<Speech> _introduction() {
         (toolIcons[Tool.brush]!, withKey('Pinsel', '[B]')),
         (toolIcons[Tool.shape]!, withKey('Formpinsel', '[F]')),
         (toolIcons[Tool.marker]!, withKey('Marker', '[M]')),
-        (sizeIcon, withKey('Größe', '[S]')),
-        (hardnessIcon, withKey('Härte', '[H]')),
-        (Icons.colorize_rounded, withKey('Pipette', '[I]')),
-        (Icons.palette_rounded, withKey('Farbe', '[C]')),
+        for (final (item, key) in const [
+          (ToolbarItem.stroke, '[S]'),
+          (ToolbarItem.crop, '[Z]'),
+          (ToolbarItem.pipette, '[I]'),
+          (ToolbarItem.color, '[C]'),
+        ])
+          (itemIcons[item]!, withKey(item.label, key)),
       ],
-      closing: keys
-          ? 'Kein Strich ist endgültig, [Strg] + [Z] nimmt ihn zurück.'
-          : 'Kein Strich ist endgültig, der Pfeil unten links nimmt ihn '
-                'zurück.',
+      closing:
+          'In den Einstellungen kannst du jedes Werkzeug einzeln ein- und '
+          'ausblenden.',
     ),
     Speech(
       pose: VibiPose.relaxed,

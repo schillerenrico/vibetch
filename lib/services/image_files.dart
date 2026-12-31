@@ -10,7 +10,20 @@ import 'package:image/image.dart' as img;
 class OpenedImage {
   final ui.Image image;
   final String path;
-  const OpenedImage(this.image, this.path);
+
+  /// Inhalt der Datei.
+  final Uint8List? bytes;
+  const OpenedImage(this.image, this.path, [this.bytes]);
+}
+
+/// Ergebnis des Speicherns.
+class SavedImage {
+  /// Meldung für den Benutzer.
+  final String message;
+
+  /// Geschriebene Datei. Null in der Galerie, dort entsteht immer eine neue.
+  final String? path;
+  const SavedImage(this.message, [this.path]);
 }
 
 /// Fehler mit Text, der so angezeigt werden kann.
@@ -53,8 +66,10 @@ class ImageFiles {
 
   Future<OpenedImage> load(XFile file) async {
     final ui.Image image;
+    final Uint8List bytes;
     try {
-      final codec = await ui.instantiateImageCodec(await file.readAsBytes());
+      bytes = await file.readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes);
       image = (await codec.getNextFrame()).image;
       codec.dispose();
     } catch (_) {
@@ -66,7 +81,7 @@ class ImageFiles {
         'Bild ist zu groß (höchstens $_maxSide Pixel je Seite)',
       );
     }
-    return OpenedImage(image, file.path);
+    return OpenedImage(image, file.path, bytes);
   }
 
   static const _gallery = MethodChannel('vibetch/gallery');
@@ -97,14 +112,29 @@ class ImageFiles {
           },
   );
 
-  /// Fragt nach dem Speicherort und schreibt das Bild als PNG oder JPEG. Unter
-  /// Android kommt es ohne Frage in die Galerie, im Format des Originals.
-  /// [source] ist der Pfad des geöffneten Bilds. Liefert die Meldung für den
-  /// Benutzer oder null, wenn abgebrochen wurde.
-  Future<String?> save(ui.Image image, {String? source}) async {
+  /// Schreibt das Bild als PNG oder JPEG nach [target], sonst fragt es nach dem
+  /// Speicherort. Unter Android kommt es ohne Frage in die Galerie, im Format
+  /// des Originals. [source] ist der Pfad des geöffneten Bilds. Liefert null,
+  /// wenn abgebrochen wurde.
+  Future<SavedImage?> save(
+    ui.Image image, {
+    String? source,
+    String? target,
+  }) async {
     if (defaultTargetPlatform == TargetPlatform.android) {
-      return _saveToGallery(image, source);
+      return SavedImage(await _saveToGallery(image, source));
     }
+    final path = target ?? await _askForPath(source);
+    if (path == null) return null;
+    try {
+      await File(path).writeAsBytes(await encode(image, jpeg: _isJpeg(path)));
+    } on FileSystemException {
+      throw const UserMessageException('Speichern fehlgeschlagen');
+    }
+    return SavedImage('${_name(path)} gespeichert', path);
+  }
+
+  static Future<String?> _askForPath(String? source) async {
     // Der Vorschlag hat keine Endung, die bestimmt der gewählte Dateityp.
     final location = await getSaveLocation(
       acceptedTypeGroups: source != null && _isJpeg(source)
@@ -113,14 +143,7 @@ class ImageFiles {
       initialDirectory: source == null ? null : File(source).parent.path,
       suggestedName: suggestedName(source),
     );
-    if (location == null) return null;
-    final path = _withExtension(location);
-    try {
-      await File(path).writeAsBytes(await encode(image, jpeg: _isJpeg(path)));
-    } on FileSystemException {
-      throw const UserMessageException('Speichern fehlgeschlagen');
-    }
-    return '${_name(path)} gespeichert';
+    return location == null ? null : _withExtension(location);
   }
 
   static Future<String> _saveToGallery(ui.Image image, String? source) async {

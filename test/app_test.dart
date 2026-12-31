@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -15,7 +16,9 @@ import 'package:vibetch/drawing/stroke.dart';
 import 'package:vibetch/drawing/view_transform.dart';
 import 'package:vibetch/main.dart';
 import 'package:vibetch/services/image_files.dart';
+import 'package:vibetch/services/recent_images.dart';
 import 'package:vibetch/services/settings.dart';
+import 'package:vibetch/services/workspace.dart';
 import 'package:vibetch/ui/floating_panel.dart';
 import 'package:vibetch/ui/sketch_canvas.dart';
 import 'package:vibetch/ui/theme.dart';
@@ -25,10 +28,14 @@ import 'package:vibetch/ui/vibi.dart';
 /// Öffnet ein rotes Bild und merkt sich, was gespeichert wurde.
 class FakeFiles extends ImageFiles {
   final saved = <Size>[];
+  final targets = <String?>[];
   int opened = 0;
 
+  /// Datei, die der Dialog zum Öffnen liefert.
+  String chosen = 'C:/Bilder/rot.png';
+
   @override
-  Future<OpenedImage?> open() => load(XFile('C:/Bilder/rot.png'));
+  Future<OpenedImage?> open() => load(XFile(chosen));
 
   @override
   Future<OpenedImage> load(XFile file) async {
@@ -42,9 +49,14 @@ class FakeFiles extends ImageFiles {
   }
 
   @override
-  Future<String?> save(ui.Image image, {String? source}) async {
+  Future<SavedImage?> save(
+    ui.Image image, {
+    String? source,
+    String? target,
+  }) async {
+    targets.add(target);
     saved.add(Size(image.width.toDouble(), image.height.toDouble()));
-    return 'Skizze.png gespeichert';
+    return const SavedImage('Skizze.png gespeichert', 'C:/Skizze.png');
   }
 }
 
@@ -56,6 +68,8 @@ void main() {
     bool showIntro = false,
     ToolbarSide side = ToolbarSide.right,
     bool toolbarVisible = true,
+    Workspace workspace = const Workspace(),
+    RecentImages? recent,
   }) async {
     tester.view.physicalSize = const Size(1280, 860);
     tester.view.devicePixelRatio = 1;
@@ -68,6 +82,8 @@ void main() {
         showIntro: showIntro,
         toolbarSide: side,
         toolbarVisible: toolbarVisible,
+        workspace: workspace,
+        recent: recent,
       ),
     );
     await tester.pumpAndSettle();
@@ -96,30 +112,58 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Lässt Dateizugriffe der App ablaufen, jeder braucht eine eigene Runde.
+  Future<void> settleFiles(WidgetTester tester) async {
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+  }
+
   Future<void> tapMenu(WidgetTester tester, String label) async {
     await tester.tap(find.byTooltip('Menü'));
     await tester.pumpAndSettle();
     await tester.tap(find.text(label));
   }
 
-  testWidgets('Menü öffnet, speichert und schließt sich', (tester) async {
+  Finder saveButton() => find.byTooltip(RegExp('^Speichern'));
+
+  Future<void> openSettings(WidgetTester tester) async {
+    await tapMenu(tester, 'Einstellungen');
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Menü öffnet Bilder und Einstellungen, oben rechts speichern', (
+    tester,
+  ) async {
     await start(tester);
-    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.tap(find.byKey(const ValueKey('stroke-button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Menü'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('size')), findsNothing);
     expect(find.text('Bild öffnen'), findsOneWidget);
+    expect(find.text('Speichern'), findsOneWidget);
     await tester.tapAt(const Offset(900, 400));
     await tester.pumpAndSettle();
-    expect(find.text('Speichern'), findsNothing);
+    expect(find.text('Bild öffnen'), findsNothing);
     expect(sketch(tester).strokeCount, 0);
+    // Offene Fenster bleiben dabei stehen.
+    expect(find.byKey(const ValueKey('size')), findsOneWidget);
+
+    await openSettings(tester);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Bild öffnen'), findsNothing);
+    await tester.tap(find.byTooltip('Schließen'));
+    await tester.pumpAndSettle();
 
     await draw(tester);
-    await tapMenu(tester, 'Speichern');
+    await tester.tap(saveButton());
     await settleImages(tester);
     expect(files.saved, hasLength(1));
-    expect(find.text('Speichern'), findsNothing);
+    expect(sketch(tester).isDirty, isFalse);
     // Die Tasten gelten danach weiter.
     await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
     await tester.pumpAndSettle();
@@ -131,9 +175,94 @@ void main() {
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('Speichern'), findsNothing);
+    expect(find.text('Bild öffnen'), findsNothing);
     expect(find.byType(Dialog), findsNothing);
   });
+
+  testWidgets('Zuletzt geöffnet zeigt Kacheln und öffnet mit einem Klick', (
+    tester,
+  ) async {
+    final folder = Directory.systemTemp.createTempSync('vibetch');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final original = File('${folder.path}/urlaub.png')..createSync();
+    final recent = RecentImages(Directory('${folder.path}/recent'));
+    await start(tester, recent: recent);
+    await tapMenu(tester, 'Zuletzt geöffnet');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Hier erscheinen'), findsOneWidget);
+    await tester.tap(find.byTooltip('Schließen'));
+    await tester.pumpAndSettle();
+
+    await tapMenu(tester, 'Bild öffnen');
+    await settleFiles(tester);
+    files.chosen = original.path;
+    await tapMenu(tester, 'Bild öffnen');
+    await settleFiles(tester);
+    expect(recent.items.map((item) => item.name), ['urlaub.png', 'rot.png']);
+    final opened = files.opened;
+    await tapMenu(tester, 'Zuletzt geöffnet');
+    await tester.pumpAndSettle();
+    final first = tester.getRect(find.text('urlaub.png'));
+    final second = tester.getRect(find.text('rot.png'));
+    expect(first.top, second.top);
+    expect(first.left, lessThan(second.left));
+
+    // Mit ungespeicherten Strichen erst nach Rückfrage.
+    await tester.tap(find.byTooltip('Schließen'));
+    await tester.pumpAndSettle();
+    await draw(tester);
+    await tapMenu(tester, 'Zuletzt geöffnet');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('urlaub.png'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nicht gespeichert'), findsOneWidget);
+    await tester.tap(find.text('Verwerfen'));
+    await settleFiles(tester);
+    expect(files.opened, opened + 1);
+    expect(sketch(tester).path, original.path);
+
+    // Was es nicht mehr gibt, verschwindet mit einer Meldung.
+    await tapMenu(tester, 'Zuletzt geöffnet');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('rot.png'));
+    await settleFiles(tester);
+    expect(find.text('rot.png gibt es dort nicht mehr'), findsOneWidget);
+    expect(recent.items.map((item) => item.name), ['urlaub.png']);
+
+    await tapMenu(tester, 'Zuletzt geöffnet');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Liste leeren'));
+    await settleFiles(tester);
+    expect(find.textContaining('Hier erscheinen'), findsOneWidget);
+    expect(Directory('${folder.path}/recent').existsSync(), isFalse);
+    expect(original.existsSync(), isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Speichern merkt sich die Datei, Speichern unter fragt', (
+    tester,
+  ) async {
+    await start(tester);
+    await tapMenu(tester, 'Speichern');
+    await settleImages(tester);
+    expect(find.text('Bild öffnen'), findsNothing);
+    await tester.tap(saveButton());
+    await settleImages(tester);
+    await tapMenu(tester, 'Speichern unter');
+    await settleImages(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.control);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shift);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shift);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.control);
+    await settleImages(tester);
+    expect(files.targets, [null, 'C:/Skizze.png', null, null]);
+    // Ein anderes Bild landet nicht in der alten Datei.
+    await tapMenu(tester, 'Bild öffnen');
+    await settleImages(tester);
+    await tester.tap(saveButton());
+    await settleImages(tester);
+    expect(files.targets.last, isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('ein Strich vom linken Rand öffnet kein Menü', (tester) async {
     await start(tester);
@@ -142,7 +271,7 @@ void main() {
     expect(find.text('Bild öffnen'), findsNothing);
   });
 
-  testWidgets('Name steht mittig, Menü links, Einstellungen rechts', (
+  testWidgets('Name steht mittig, Menü links, Speichern rechts', (
     tester,
   ) async {
     await start(tester);
@@ -152,9 +281,9 @@ void main() {
     expect((logo.left + name.right) / 2, closeTo(640, 1));
     expect(find.bySemanticsLabel(RegExp(r'v0\.1\.0')), findsOneWidget);
     expect(tester.getCenter(find.byTooltip('Menü')).dx, lessThan(60));
-    final gear = tester.getCenter(find.byTooltip('Einstellungen'));
-    expect(gear.dx, greaterThan(1220));
-    expect(gear.dy, lessThan(56));
+    final save = tester.getCenter(saveButton());
+    expect(save.dx, greaterThan(1220));
+    expect(save.dy, lessThan(56));
   });
 
   testWidgets('Zeichnen, Rückgängig und Wiederholen', (tester) async {
@@ -237,10 +366,10 @@ void main() {
     expect(opacity(), 0);
     final slider = find.byKey(const ValueKey('size'));
     expect(slider, findsNothing);
-    final button = find.byKey(const ValueKey('size-button'));
+    final button = find.byKey(const ValueKey('stroke-button'));
     double y(String key) => tester.getCenter(find.byKey(ValueKey(key))).dy;
-    expect(y('size-button'), greaterThan(y('tool-button')));
-    expect(y('size-button'), lessThan(y('pipette-button')));
+    expect(y('stroke-button'), greaterThan(y('tool-button')));
+    expect(y('stroke-button'), lessThan(y('pipette-button')));
     expect(y('color-button'), greaterThan(y('pipette-button')));
     await tester.tap(button);
     await tester.pumpAndSettle();
@@ -372,8 +501,7 @@ void main() {
     await start(tester);
     for (final (button, content) in [
       ('tool-button', find.byTooltip('Marker')),
-      ('size-button', find.byKey(const ValueKey('size'))),
-      ('hardness-button', find.byKey(const ValueKey('hardness'))),
+      ('stroke-button', find.byKey(const ValueKey('size'))),
       ('color-button', find.byKey(const ValueKey('shade'))),
     ]) {
       await tester.tap(find.byKey(ValueKey(button)));
@@ -401,7 +529,10 @@ void main() {
       expect(sketch(tester).strokeCount, 0);
       await dragPanel(tester, content, const Offset(-80, -60));
       await tester.pumpAndSettle();
-      expect(panel(), before.shift(const Offset(-80, -60)));
+      expect(
+        panel(),
+        rectMoreOrLessEquals(before.shift(const Offset(-80, -60))),
+      );
       await tester.tap(find.byKey(ValueKey(button)));
       await tester.pumpAndSettle();
     }
@@ -443,8 +574,7 @@ void main() {
     await start(tester);
     final contents = {
       'tool-button': find.byTooltip('Marker'),
-      'size-button': find.byKey(const ValueKey('size')),
-      'hardness-button': find.byKey(const ValueKey('hardness')),
+      'stroke-button': find.byKey(const ValueKey('size')),
       'color-button': find.byKey(const ValueKey('shade')),
     };
     for (final open in [...contents.keys, ...contents.keys]) {
@@ -457,12 +587,12 @@ void main() {
     // Verschoben bleibt der Farbwähler, das Fenster daneben wechselt.
     await dragPanel(tester, contents['color-button']!, const Offset(-300, 0));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.tap(find.byKey(const ValueKey('stroke-button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('tool-button')));
     await tester.pumpAndSettle();
     expect(contents['color-button'], findsOneWidget);
-    expect(contents['size-button'], findsNothing);
+    expect(contents['stroke-button'], findsNothing);
     expect(contents['tool-button'], findsOneWidget);
   });
 
@@ -534,7 +664,7 @@ void main() {
     await draw(tester);
     await drop('C:/Bilder/zwei.png');
     expect(files.opened, 1);
-    expect(find.text('Zeichnung nicht gespeichert'), findsOneWidget);
+    expect(find.text('Nicht gespeichert'), findsOneWidget);
     await tester.tap(find.text('Verwerfen'));
     await tester.pumpAndSettle();
     expect(sketch(tester).path, 'C:/Bilder/zwei.png');
@@ -588,15 +718,8 @@ void main() {
         .widget<AnimatedOpacity>(find.byKey(const ValueKey('size-preview')))
         .opacity;
     final slider = find.byKey(const ValueKey('hardness'));
-    final button = find.byKey(const ValueKey('hardness-button'));
-    Color? iconColor() => tester
-        .widget<Icon>(find.descendant(of: button, matching: find.byType(Icon)))
-        .color;
-    double y(String key) => tester.getCenter(find.byKey(ValueKey(key))).dy;
-    expect(y('hardness-button'), greaterThan(y('size-button')));
-    expect(y('hardness-button'), lessThan(y('pipette-button')));
+    final button = find.byKey(const ValueKey('stroke-button'));
     expect(slider, findsNothing);
-    expect(iconColor(), isNull);
     await draw(tester);
     expect(sketch(tester).top!.softness, 0);
 
@@ -633,7 +756,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Marker'));
     await tester.pumpAndSettle();
-    expect(iconColor(), Colors.white30);
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(tester.widget<Slider>(slider).onChanged, isNull);
@@ -652,7 +774,6 @@ void main() {
     await tester.tap(find.byTooltip('Pinsel'));
     await tester.pumpAndSettle();
     expect(tester.widget<Slider>(slider).onChanged, isNotNull);
-    expect(iconColor(), isNull);
   });
 
   testWidgets('Werkzeugwahl schließt, verschoben bleibt sie offen', (
@@ -816,7 +937,7 @@ void main() {
     expect(canvas(tester).tool, Tool.shape);
 
     // Ebenso jeder andere Menüpunkt.
-    for (final name in ['tool-button', 'size-button', 'hardness-button']) {
+    for (final name in ['tool-button', 'stroke-button']) {
       await tester.tap(pipette);
       await tester.pumpAndSettle();
       expect(canvas(tester).onPick, isNotNull);
@@ -877,6 +998,33 @@ void main() {
     expect(text, findsNothing);
   });
 
+  testWidgets('Meldung steht immer direkt über den kleinen Knöpfen', (
+    tester,
+  ) async {
+    await start(tester);
+    for (final size in const [
+      Size(1280, 860),
+      Size(740, 360),
+      Size(360, 640),
+    ]) {
+      tester.view.physicalSize = size;
+      for (var i = 0; i < ToolbarSide.values.length; i++) {
+        await tester.tap(
+          find.byTooltip('Werkzeugleiste im Uhrzeigersinn versetzen'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(saveButton());
+        await settleImages(tester);
+        final toast = tester.getRect(find.byKey(const ValueKey('toast')));
+        expect(toast.center.dx, closeTo(size.width / 2, 0.5));
+        expect(size.height - toast.bottom, 60);
+        ScaffoldMessenger.of(tester.element(find.byType(SketchCanvas)))
+            .clearSnackBars();
+        await tester.pumpAndSettle();
+      }
+    }
+  });
+
   testWidgets('Zurück-Taste fragt bei ungespeicherten Strichen', (
     tester,
   ) async {
@@ -892,7 +1040,7 @@ void main() {
     await draw(tester);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('Zeichnung nicht gespeichert'), findsOneWidget);
+    expect(find.text('Nicht gespeichert'), findsOneWidget);
     expect(calls, isNot(contains('SystemNavigator.pop')));
     await tester.tap(find.text('Verwerfen'));
     await tester.pumpAndSettle();
@@ -907,7 +1055,7 @@ void main() {
     await tapMenu(tester, 'Bild öffnen');
     await tester.pumpAndSettle();
     expect(files.opened, 0);
-    expect(find.text('Zeichnung nicht gespeichert'), findsOneWidget);
+    expect(find.text('Nicht gespeichert'), findsOneWidget);
     // Mitten im Fenster.
     final panel = tester.getCenter(
       find
@@ -920,7 +1068,7 @@ void main() {
     expect(files.saved, [const Size(1920, 1080)]);
     expect(files.opened, 1);
     expect(sketch(tester).isDirty, isFalse);
-    expect(find.text('Zeichnung nicht gespeichert'), findsNothing);
+    expect(find.text('Nicht gespeichert'), findsNothing);
 
     await draw(tester);
     final exit = await tester.binding.handleRequestAppExit();
@@ -933,6 +1081,14 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
+    expect(sketch(tester).strokeCount, 1);
+    // Das X bricht genauso ab.
+    await tapMenu(tester, 'Bild öffnen');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Schließen'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(files.opened, 1);
     expect(sketch(tester).strokeCount, 1);
   });
 
@@ -964,11 +1120,12 @@ void main() {
     expect(size, findsOneWidget);
     await press(LogicalKeyboardKey.keyS);
     expect(size, findsNothing);
-    final hardness = find.byKey(const ValueKey('hardness'));
+    // Beide Regler liegen im selben Fenster.
     await press(LogicalKeyboardKey.keyH);
-    expect(hardness, findsOneWidget);
+    expect(size, findsOneWidget);
+    expect(find.byKey(const ValueKey('hardness')), findsOneWidget);
     await press(LogicalKeyboardKey.keyH);
-    expect(hardness, findsNothing);
+    expect(size, findsNothing);
     // Strg+S speichert nur.
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await press(LogicalKeyboardKey.keyS);
@@ -977,7 +1134,7 @@ void main() {
     expect(files.saved, hasLength(1));
     expect(size, findsNothing);
     // Auch nachdem ein Regler oder Knopf bedient wurde.
-    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.tap(find.byKey(const ValueKey('stroke-button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('size')));
     await tester.tap(find.byKey(const ValueKey('tool-button')));
@@ -987,7 +1144,7 @@ void main() {
     expect(find.byTooltip('Formpinsel (F)'), findsOneWidget);
     expect(find.byTooltip('Pipette (I)'), findsOneWidget);
     expect(find.byTooltip('Farbe (C)'), findsOneWidget);
-    expect(find.byTooltip('Größe (S)'), findsOneWidget);
+    expect(find.byTooltip('Größe und Härte (S)'), findsOneWidget);
     await press(LogicalKeyboardKey.keyM);
     expect(canvas(tester).tool, Tool.marker);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
@@ -1222,11 +1379,8 @@ void main() {
     await start(tester);
     Offset at(String key) => tester.getCenter(find.byKey(ValueKey(key)));
     expect(at('tool-button').dx, at('color-button').dx);
-    final gear = find.byTooltip('Einstellungen');
-    expect(tester.getCenter(gear).dx, greaterThan(1230));
     for (final side in ToolbarSide.values.reversed) {
-      await tester.tap(gear);
-      await tester.pumpAndSettle();
+      await openSettings(tester);
       expect(find.text('Ausrichtung'), findsOneWidget);
       final hint = tester.getRect(
         find.textContaining('unten rechts gesteuert'),
@@ -1285,7 +1439,7 @@ void main() {
     final turn = find.byTooltip('Werkzeugleiste im Uhrzeigersinn versetzen');
     expect(tester.getRect(hide).right, tester.getRect(turn).left);
     // Auch ein verschobenes Fenster verschwindet mit.
-    await tester.tap(find.byKey(const ValueKey('size-button')));
+    await tester.tap(find.byKey(const ValueKey('stroke-button')));
     await tester.pumpAndSettle();
     await dragPanel(tester, size, const Offset(-200, 0));
     await tester.pumpAndSettle();
@@ -1306,8 +1460,7 @@ void main() {
     expect(find.byIcon(Icons.visibility_outlined), findsNothing);
 
     final toggle = find.byKey(const ValueKey('toolbar-visible'));
-    await tester.tap(find.byTooltip('Einstellungen'));
-    await tester.pumpAndSettle();
+    await openSettings(tester);
     expect(tester.widget<Switch>(toggle).value, isFalse);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
@@ -1331,26 +1484,26 @@ void main() {
     final show = find.byTooltip('Werkzeugleiste einblenden');
     final size = find.byKey(const ValueKey('size'));
     final shade = find.byKey(const ValueKey('shade'));
-    final hardness = find.byKey(const ValueKey('hardness'));
+    final tools = find.byTooltip('Marker');
     Future<void> tap(Finder finder) async {
       await tester.tap(finder);
       await tester.pumpAndSettle();
     }
 
     // Zwei verschobene und ein nicht verschobenes Fenster.
-    await tap(find.byKey(const ValueKey('size-button')));
+    await tap(find.byKey(const ValueKey('stroke-button')));
     await dragPanel(tester, size, const Offset(-600, -100));
     await tester.pumpAndSettle();
     await tap(find.byKey(const ValueKey('color-button')));
     await dragPanel(tester, shade, const Offset(-300, -200));
     await tester.pumpAndSettle();
-    await tap(find.byKey(const ValueKey('hardness-button')));
+    await tap(find.byKey(const ValueKey('tool-button')));
     final places = [
-      for (final panel in [size, shade, hardness]) tester.getRect(panel),
+      for (final panel in [size, shade, tools]) tester.getRect(panel),
     ];
     for (var i = 0; i < 2; i++) {
       await tap(hide);
-      for (final panel in [size, shade, hardness]) {
+      for (final panel in [size, shade, tools]) {
         expect(panel, findsNothing);
       }
       // Dort, wo sie waren, wird gezeichnet, und davon schließt sich nichts.
@@ -1360,7 +1513,7 @@ void main() {
       expect(sketch(tester).strokeCount, strokes + 1);
       await tap(show);
       expect([
-        for (final panel in [size, shade, hardness]) tester.getRect(panel),
+        for (final panel in [size, shade, tools]) tester.getRect(panel),
       ], places);
     }
 
@@ -1372,14 +1525,14 @@ void main() {
     expect(shade, findsNothing);
     await tap(show);
     expect([
-      for (final panel in [size, shade, hardness]) tester.getRect(panel),
+      for (final panel in [size, shade, tools]) tester.getRect(panel),
     ], places);
     // Verschoben bleibt verschoben, das andere schließt der Klick ins Bild.
     await tester.tapAt(const Offset(300, 700));
     await tester.pumpAndSettle();
     expect(size, findsOneWidget);
     expect(shade, findsOneWidget);
-    expect(hardness, findsNothing);
+    expect(tools, findsNothing);
   });
 
   testWidgets('Einführung zeigt die Leiste auch, wenn sie ausgeblendet ist', (
@@ -1445,8 +1598,7 @@ void main() {
       await tester.pumpAndSettle();
       for (final (button, content) in [
         ('tool-button', find.byTooltip('Marker')),
-        ('size-button', find.byKey(const ValueKey('size'))),
-        ('hardness-button', find.byKey(const ValueKey('hardness'))),
+        ('stroke-button', find.byKey(const ValueKey('size'))),
         ('color-button', find.byKey(const ValueKey('shade'))),
       ]) {
         await tester.tap(find.byKey(ValueKey(button)));
@@ -1502,8 +1654,7 @@ void main() {
         expect(toolbar.overlaps(row[2]), isFalse);
         for (final (button, content) in const [
           ('tool-button', null),
-          ('size-button', 'size'),
-          ('hardness-button', 'hardness'),
+          ('stroke-button', 'size'),
           ('color-button', 'shade'),
         ]) {
           await tester.tap(find.byKey(ValueKey(button)));
@@ -1570,5 +1721,389 @@ void main() {
       greaterThan(tester.getRect(find.byTooltip('Wiederholen')).right + 16),
     );
     expect(tester.takeException(), isNull);
+  });
+
+  group('Zuschneiden', () {
+    final button = find.byKey(const ValueKey('crop-button'));
+    final apply = find.byKey(const ValueKey('crop-apply'));
+    final cancel = find.byKey(const ValueKey('crop-cancel'));
+
+    Future<void> tap(WidgetTester tester, Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Rahmen steht fest, darunter bewegt sich das Bild', (
+      tester,
+    ) async {
+      await start(tester);
+      await draw(tester);
+      final before = view(tester).center;
+      final zoom = view(tester).zoom;
+      await tap(tester, button);
+      final full = view(tester).crop!;
+      expect(full.width / full.height, closeTo(16 / 9, 1e-6));
+      expect(find.byKey(const ValueKey('zoom')), findsNothing);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.ancestor(
+                of: find.byIcon(Icons.save_outlined),
+                matching: find.byType(IconButton),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      // Eine Ecke ziehen, die gegenüber bleibt.
+      final corner = find.byKey(const ValueKey('crop-top-left'));
+      await tester.dragFrom(tester.getCenter(corner), const Offset(300, 200));
+      await tester.pumpAndSettle();
+      final crop = view(tester).crop!;
+      expect(crop.bottomRight, full.bottomRight);
+      expect(crop.topLeft, full.topLeft + const Offset(300, 200));
+
+      // Maus: ziehen, zoomen und drehen. Gezeichnet wird nichts.
+      final center = view(tester).center;
+      await tester.dragFrom(
+        middle,
+        const Offset(40, 30),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(view(tester).center, isNot(center));
+      expect(view(tester).crop, crop);
+      final mouse = TestPointer(9, PointerDeviceKind.mouse);
+      mouse.hover(middle);
+      final scale = view(tester).scale;
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -300)));
+      await tester.pumpAndSettle();
+      expect(view(tester).scale, greaterThan(scale * 1.4));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shift);
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 300)));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shift);
+      await tester.pumpAndSettle();
+      expect(view(tester).rotation, closeTo(15 * math.pi / 180, 1e-9));
+      expect(view(tester).crop, crop);
+      expect(sketch(tester).strokeCount, 1);
+
+      final part = view(tester).cropped.size;
+      await tap(tester, apply);
+      expect(view(tester).crop, isNull);
+      expect(sketch(tester).size.width, closeTo(part.width, 1));
+      expect(sketch(tester).size.height, closeTo(part.height, 1));
+      expect(view(tester).rotation, 0);
+      expect(sketch(tester).isDirty, isTrue);
+
+      // Rückgängig holt Bild und Striche zurück, Wiederholen den Zuschnitt.
+      await tap(tester, find.byTooltip('Rückgängig'));
+      expect(sketch(tester).size, const Size(1920, 1080));
+      expect(sketch(tester).strokeCount, 1);
+      expect(view(tester).center, before);
+      expect(view(tester).zoom, zoom);
+      await tap(tester, find.byTooltip('Wiederholen'));
+      expect(sketch(tester).size.width, closeTo(part.width, 1));
+    });
+
+    testWidgets('die Ecke folgt der Maus Schritt für Schritt', (tester) async {
+      await start(tester);
+      await tap(tester, button);
+      final corner = find.byKey(const ValueKey('crop-bottom-right'));
+      final before = view(tester).crop!;
+      final mouse = await tester.startGesture(
+        tester.getCenter(corner),
+        kind: PointerDeviceKind.mouse,
+      );
+      for (var i = 1; i <= 10; i++) {
+        await mouse.moveBy(const Offset(-25, -12));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(
+          view(tester).crop!.bottomRight,
+          offsetMoreOrLessEquals(
+            before.bottomRight + const Offset(-25, -12) * i.toDouble(),
+          ),
+        );
+      }
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(view(tester).crop!.topLeft, before.topLeft);
+    });
+
+    testWidgets('zwei Finger zoomen und drehen, einer schiebt', (tester) async {
+      await start(tester);
+      await tap(tester, button);
+      final crop = view(tester).crop!;
+      final scale = view(tester).scale;
+      final a = await tester.startGesture(const Offset(500, 400), pointer: 1);
+      await a.moveBy(const Offset(10, 0));
+      final b = await tester.startGesture(const Offset(700, 400), pointer: 2);
+      for (var i = 0; i < 10; i++) {
+        await b.moveBy(const Offset(20, 12));
+      }
+      await tester.pump();
+      expect(view(tester).scale, greaterThan(scale * 1.5));
+      expect(view(tester).rotation, greaterThan(0.1));
+      await a.up();
+      await b.up();
+      expect(view(tester).crop, crop);
+      final center = view(tester).center;
+      await tester.dragFrom(const Offset(500, 400), const Offset(-30, 20));
+      await tester.pumpAndSettle();
+      expect(view(tester).center, isNot(center));
+      expect(view(tester).crop, crop);
+      expect(sketch(tester).strokeCount, 0);
+    });
+
+    testWidgets('X, das Werkzeug selbst, jedes andere und Tasten brechen ab', (
+      tester,
+    ) async {
+      await start(tester);
+      view(tester).transform(rotation: 0.4, scale: 1.7);
+      await tester.pumpAndSettle();
+      final center = view(tester).center, scale = view(tester).scale;
+      Future<void> key(LogicalKeyboardKey key) async {
+        await tester.sendKeyEvent(key);
+        await tester.pumpAndSettle();
+      }
+
+      for (final stop in <Future<void> Function()>[
+        () => tap(tester, cancel),
+        () => tap(tester, button),
+        () => tap(tester, find.byKey(const ValueKey('tool-button'))),
+        () => tap(tester, find.byKey(const ValueKey('stroke-button'))),
+        () => tap(tester, find.byKey(const ValueKey('color-button'))),
+        () => tap(tester, find.byKey(const ValueKey('pipette-button'))),
+        () => key(LogicalKeyboardKey.escape),
+        () => key(LogicalKeyboardKey.keyZ),
+        () => key(LogicalKeyboardKey.keyB),
+        () => tester.binding.handlePopRoute(),
+      ]) {
+        await tap(tester, button);
+        expect(view(tester).crop, isNotNull);
+        expect(canvas(tester).onPick, isNull);
+        await tester.dragFrom(middle, const Offset(50, 0));
+        await stop();
+        await tester.pumpAndSettle();
+        expect(view(tester).crop, isNull);
+        expect(cancel, findsNothing);
+        expect(view(tester).rotation, 0.4);
+        expect(view(tester).scale, scale);
+        expect(view(tester).center, center);
+        expect(sketch(tester).size, const Size(1920, 1080));
+        expect(sketch(tester).canUndo, isFalse);
+      }
+      // Ohne Änderung bestätigt gibt es nichts rückgängig zu machen.
+      await tap(tester, button);
+      await key(LogicalKeyboardKey.enter);
+      expect(view(tester).crop, isNull);
+      expect(sketch(tester).canUndo, isFalse);
+    });
+
+    testWidgets('verschobene Fenster verschwinden solange', (tester) async {
+      await start(tester);
+      final shade = find.byKey(const ValueKey('shade'));
+      final color = find.byKey(const ValueKey('color-button'));
+      await tap(tester, color);
+      await dragPanel(tester, shade, const Offset(-300, -100));
+      await tester.pumpAndSettle();
+      final place = tester.getRect(shade);
+      for (final stop in [cancel, color]) {
+        await tap(tester, button);
+        expect(shade, findsNothing);
+        await tap(tester, stop);
+        expect(tester.getRect(shade), place);
+      }
+    });
+
+    for (final size in const [
+      Size(1280, 860),
+      Size(740, 360),
+      Size(411, 890),
+      Size(360, 640),
+    ]) {
+      for (final side in ToolbarSide.values) {
+        testWidgets('Knöpfe und Rahmen haben Platz: $size ${side.name}', (
+          tester,
+        ) async {
+          await start(tester, side: side);
+          tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          await tap(tester, button);
+          Rect key(String key) => tester.getRect(find.byKey(ValueKey(key)));
+          final buttons = key('crop-cancel').expandToInclude(key('crop-apply'));
+          final bar = key('tool-button').expandToInclude(key('color-button'));
+          expect(buttons.center.dx, closeTo(size.width / 2, 0.5));
+          side == ToolbarSide.bottom
+              ? expect(buttons.top, lessThan(56 + 20))
+              : expect(buttons.bottom, greaterThan(size.height - 20));
+          expect(buttons.overlaps(bar), isFalse);
+          final crop = view(tester).crop!.shift(const Offset(0, 56));
+          expect(crop.inflate(12).overlaps(buttons), isFalse);
+          expect(crop.inflate(12).overlaps(bar), isFalse);
+          expect(crop.left, greaterThan(23.9));
+          expect(size.width - crop.right, greaterThan(23.9));
+          expect(crop.shortestSide, greaterThan(100));
+
+          // Hat das Bild dort noch Fläche, reicht der Rahmen auch hinter die
+          // Bedienung, bis fast an den Rand.
+          view(tester).transform(scale: 6);
+          await tester.pumpAndSettle();
+          Future<Rect> pull(String name, Offset by) async {
+            final corner = find.byKey(ValueKey('crop-$name'));
+            await tester.dragFrom(tester.getCenter(corner), by);
+            await tester.pumpAndSettle();
+            return view(tester).crop!.shift(const Offset(0, 56));
+          }
+
+          final far = size.bottomRight(Offset.zero);
+          await pull('top-left', -far);
+          final large = await pull('bottom-right', far);
+          expect(large.left, closeTo(10, 0.1));
+          expect(large.top, closeTo(66, 0.1));
+          expect(large.right, closeTo(size.width - 10, 0.1));
+          expect(large.bottom, closeTo(size.height - 10, 0.1));
+
+          // Auch über der Bedienung bleibt eine Ecke zu fassen, das Bild bewegt
+          // sich dabei nicht.
+          final center = view(tester).center;
+          for (final control in [
+            buttons,
+            key('tool-button'),
+            key('color-button'),
+          ]) {
+            final now = view(tester).crop!.shift(const Offset(0, 56));
+            await pull('top-left', control.center - now.topLeft);
+            final on = view(tester).crop!.shift(const Offset(0, 56));
+            final wanted = control.center;
+            // Zu dicht an der anderen Ecke hält der kleinste Rahmen dagegen.
+            if (wanted.dx < on.right - 57 && wanted.dy < on.bottom - 57) {
+              expect((on.topLeft - wanted).distance, lessThan(0.5));
+            }
+            final back = await pull('top-left', -far);
+            expect(back.topLeft, large.topLeft);
+          }
+          expect(view(tester).center, center);
+          // Ein Klick trifft trotz der Ecke darüber den Knopf.
+          await pull(
+            'bottom-right',
+            key('crop-cancel').center - large.bottomRight,
+          );
+          await pull('top-left', key('crop-cancel').center - large.topLeft);
+          await tap(tester, cancel);
+          expect(view(tester).crop, isNull);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  });
+
+  testWidgets('Werkzeuge lassen sich einzeln aus der Leiste nehmen', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await start(tester);
+    final shade = find.byKey(const ValueKey('shade'));
+    final color = find.byKey(const ValueKey('color-button'));
+    await tester.tap(color);
+    await tester.pumpAndSettle();
+    final place = tester.getRect(shade);
+    await openSettings(tester);
+    Future<void> toggle(ToolbarItem item) async {
+      final control = find.byKey(ValueKey('show-${item.name}'));
+      await tester.ensureVisible(control);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+
+    // Das offene Fenster bleibt, wo es ist.
+    await toggle(ToolbarItem.color);
+    expect(color, findsNothing);
+    expect(tester.getRect(shade), place);
+    for (final item in ToolbarItem.values) {
+      if (item != ToolbarItem.color) await toggle(item);
+    }
+    expect(find.byKey(const ValueKey('tool-button')), findsNothing);
+    expect(tester.getRect(shade), place);
+    final visible = find.byKey(const ValueKey('toolbar-visible'));
+    expect(tester.widget<Switch>(visible).value, isFalse);
+    expect(tester.widget<Switch>(visible).onChanged, isNull);
+    await tester.tap(find.byTooltip('Schließen'));
+    await tester.pumpAndSettle();
+    // Ohne Werkzeuge lässt sich die Leiste weder einblenden noch versetzen.
+    for (final icon in [visibilityIcon(false), toolbarIcon]) {
+      final button = find.widgetWithIcon(IconButton, icon);
+      expect(tester.widget<IconButton>(button).onPressed, isNull);
+    }
+    // Auch nach dem Zeichnen.
+    await tester.dragFrom(const Offset(300, 300), const Offset(80, 40));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(shade), place);
+    // Die Tasten gelten weiter.
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('size')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await openSettings(tester);
+    await toggle(ToolbarItem.pipette);
+    expect(find.byKey(const ValueKey('pipette-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('crop-button')), findsNothing);
+  });
+
+  testWidgets('nach einem Neustart ist alles wie davor', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await start(tester);
+    final size = find.byKey(const ValueKey('size'));
+    final shade = find.byKey(const ValueKey('shade'));
+    final marker = find.byTooltip('Marker');
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tap(find.byKey(const ValueKey('stroke-button')));
+    await tester.drag(size, const Offset(0, -40));
+    await tester.drag(
+      find.byKey(const ValueKey('hardness')),
+      const Offset(0, 40),
+    );
+    await dragPanel(tester, size, const Offset(-500, -120));
+    await tester.pumpAndSettle();
+    await tap(find.byKey(const ValueKey('color-button')));
+    await tester.tapAt(tester.getCenter(shade));
+    await dragPanel(tester, shade, const Offset(-200, 90));
+    await tester.pumpAndSettle();
+    await tap(find.byKey(const ValueKey('tool-button')));
+    final before = canvas(tester);
+    List<Rect> places() => [
+      for (final panel in [size, shade, marker]) tester.getRect(panel),
+    ];
+    final wanted = places();
+
+    Future<void> restart() async {
+      await tester.pump(const Duration(seconds: 1));
+      final workspace = await loadWorkspace();
+      final isVisible = await loadToolbarVisible();
+      await tester.pumpWidget(const SizedBox());
+      await start(tester, workspace: workspace, toolbarVisible: isVisible);
+    }
+
+    await restart();
+    expect(places(), wanted);
+    expect(canvas(tester).tool, Tool.shape);
+    expect(canvas(tester).size, before.size);
+    expect(canvas(tester).softness, before.softness);
+    expect(before.softness, greaterThan(0));
+    expect(canvas(tester).color, before.color);
+
+    // Ausgeblendet bleibt ausgeblendet und kommt an denselben Platz zurück.
+    await tap(find.byTooltip('Werkzeugleiste ausblenden'));
+    await restart();
+    expect(size, findsNothing);
+    expect(shade, findsNothing);
+    await tap(find.byTooltip('Werkzeugleiste einblenden'));
+    expect(places(), wanted);
   });
 }

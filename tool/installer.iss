@@ -45,5 +45,13 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Name: "{autoprograms}\Vibetch"; Filename: "{app}\vibetch.exe"
 Name: "{autodesktop}\Vibetch"; Filename: "{app}\vibetch.exe"; Tasks: desktopicon
 
+[UninstallDelete]
+; Vorschaubilder der zuletzt geöffneten Bilder. Die Einstellungen bleiben.
+Type: filesandordirs; Name: "{userappdata}\de.vibetch\vibetch\recent"
+
+[Registry]
+; Fensterplatz, den die App selbst einträgt.
+Root: HKCU; Subkey: "Software\Vibetch"; Flags: dontcreatekey uninsdeletekey
+
 [Run]
 Filename: "{app}\vibetch.exe"; Description: "{cm:LaunchProgram,Vibetch}"; Flags: nowait postinstall skipifsilent

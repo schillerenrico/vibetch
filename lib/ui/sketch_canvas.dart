@@ -14,7 +14,8 @@ import 'theme.dart';
 /// Zeichenfläche. Ein Finger, Stift oder die linke Maustaste zeichnet; zwei
 /// Finger verschieben, zoomen und drehen die Ansicht. Mit der Maus: Rad zoomt,
 /// rechte oder mittlere Taste verschiebt, mit Strg oder Umschalt dreht sie.
-/// Umschalt und Rad dreht ebenfalls.
+/// Umschalt und Rad dreht ebenfalls. Beim Zuschneiden bewegen auch ein Finger
+/// und die linke Taste nur das Bild.
 class SketchCanvas extends StatefulWidget {
   final Sketch sketch;
   final ViewTransform view;
@@ -26,6 +27,8 @@ class SketchCanvas extends StatefulWidget {
 
   /// Weiche Kante von 0 bis 1.
   final double softness;
+
+  final bool isCropping;
 
   /// Macht die Fläche zur Pipette und meldet die Farbe beim Loslassen.
   final ValueChanged<Color>? onPick;
@@ -40,6 +43,7 @@ class SketchCanvas extends StatefulWidget {
     required this.size,
     required this.color,
     required this.softness,
+    this.isCropping = false,
     this.onPick,
     this.onPress,
   });
@@ -120,12 +124,7 @@ class _SketchCanvasState extends State<SketchCanvas> {
       }
     } else if (event.kind == PointerDeviceKind.mouse &&
         event.buttons & kPrimaryButton == 0) {
-      final keys = HardwareKeyboard.instance;
-      setState(() {
-        _panning = event.pointer;
-        _rotating = keys.isControlPressed || keys.isShiftPressed;
-      });
-      _pointAt(event.localPosition);
+      _hold(event);
     } else if (_drawing == null || _drawingKind == PointerDeviceKind.touch) {
       _stop();
       _touches.clear();
@@ -134,7 +133,20 @@ class _SketchCanvasState extends State<SketchCanvas> {
     }
   }
 
+  /// Ab jetzt bewegt [event] das Bild.
+  void _hold(PointerDownEvent event) {
+    final keys = HardwareKeyboard.instance;
+    setState(() {
+      _panning = event.pointer;
+      _rotating =
+          event.kind == PointerDeviceKind.mouse &&
+          (keys.isControlPressed || keys.isShiftPressed);
+    });
+    _pointAt(event.localPosition);
+  }
+
   void _begin(PointerDownEvent event) {
+    if (widget.isCropping) return _hold(event);
     _drawing = event.pointer;
     _drawingKind = event.kind;
     _pointAt(event.localPosition);
@@ -185,9 +197,9 @@ class _SketchCanvasState extends State<SketchCanvas> {
     }
   }
 
-  /// Dreht um die Mitte der Fläche, als hielte die Maus das Blatt fest.
+  /// Dreht um die Mitte, als hielte die Maus das Blatt fest.
   void _swing(PointerMoveEvent event) {
-    final center = context.size!.center(Offset.zero);
+    final center = _view.middle;
     final after = event.localPosition - center;
     final before = after - event.localDelta;
     // Dicht an der Mitte würde schon ein Zittern wild drehen.
@@ -247,6 +259,8 @@ class _SketchCanvasState extends State<SketchCanvas> {
     _sketch.cancel();
     _drawing = null;
     _pointer.value = null;
+    // Ein Finger, der beim Zuschneiden schob, zoomt mit dem zweiten.
+    if (_touches.containsKey(_panning)) setState(() => _panning = null);
   }
 
   void _signal(PointerSignalEvent event) {
@@ -284,7 +298,7 @@ class _SketchCanvasState extends State<SketchCanvas> {
     // Pipette und Drehen kennt Windows nicht, die werden unten gezeichnet.
     cursor: _rotating
         ? SystemMouseCursors.none
-        : _panning != null
+        : _panning != null || widget.isCropping
         ? SystemMouseCursors.move
         : widget.onPick != null
         ? SystemMouseCursors.none
@@ -330,7 +344,7 @@ class _SketchCanvasState extends State<SketchCanvas> {
                   painter: _PickPreview(_pointer, _underPointer),
                 ),
               ),
-            if (_panning == null && widget.onPick == null)
+            if (_panning == null && widget.onPick == null && !widget.isCropping)
               RepaintBoundary(
                 child: CustomPaint(
                   key: const ValueKey('cursor'),
@@ -448,7 +462,7 @@ class _SketchPainter extends CustomPainter {
       Offset.zero & sketch.size,
       Paint()..color = Palette.surface,
     );
-    sketch.paint(canvas, quality: FilterQuality.medium);
+    sketch.paint(canvas, zoom: view.zoom, quality: FilterQuality.medium);
   }
 
   @override

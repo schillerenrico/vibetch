@@ -8,7 +8,13 @@ import 'theme.dart';
 class FloatingPanel extends StatefulWidget {
   /// Platz beim Öffnen, aus der Größe der Fläche und des Fensters.
   final Offset Function(Size area, Size panel) anchor;
-  final VoidCallback? onMoved;
+
+  /// Ecke oben links nach dem Verschieben, sonst null.
+  final Offset? position;
+  final ValueChanged<Offset> onMoved;
+
+  /// Am sichtbaren Fenster, damit sich seine Lage abfragen lässt.
+  final GlobalKey panelKey;
 
   /// Meldet jedes Anfassen, damit es über andere Fenster rücken kann.
   final VoidCallback? onTouched;
@@ -19,7 +25,9 @@ class FloatingPanel extends StatefulWidget {
   const FloatingPanel({
     super.key,
     required this.anchor,
-    this.onMoved,
+    this.position,
+    required this.onMoved,
+    required this.panelKey,
     this.onTouched,
     this.isVisible = true,
     required this.child,
@@ -30,25 +38,20 @@ class FloatingPanel extends StatefulWidget {
 }
 
 class _FloatingPanelState extends State<FloatingPanel> {
-  final _panel = GlobalKey();
-
-  /// Ecke oben links nach dem Verschieben.
-  Offset? _position;
-
   /// Stelle im Fenster, an der es angefasst wurde.
   Offset _grip = Offset.zero;
 
   RenderBox get _area => context.findRenderObject()! as RenderBox;
 
   void _start(DragStartDetails details) {
-    final panel = _panel.currentContext!.findRenderObject()! as RenderBox;
+    final panel =
+        widget.panelKey.currentContext!.findRenderObject()! as RenderBox;
     _grip = panel.globalToLocal(details.globalPosition);
-    widget.onMoved?.call();
+    _moveTo(details.globalPosition);
   }
 
-  void _move(DragUpdateDetails details) => setState(
-    () => _position = _area.globalToLocal(details.globalPosition) - _grip,
-  );
+  void _moveTo(Offset pointer) =>
+      widget.onMoved(_area.globalToLocal(pointer) - _grip);
 
   @override
   Widget build(BuildContext context) => Positioned.fill(
@@ -56,11 +59,11 @@ class _FloatingPanelState extends State<FloatingPanel> {
       visible: widget.isVisible,
       maintainState: true,
       child: CustomSingleChildLayout(
-        delegate: _PanelLayout(widget.anchor, _position),
+        delegate: _PanelLayout(widget.anchor, widget.position),
         child: Listener(
           onPointerDown: (_) => widget.onTouched?.call(),
           child: Material(
-            key: _panel,
+            key: widget.panelKey,
             color: Palette.panel,
             elevation: 8,
             shape: RoundedRectangleBorder(
@@ -111,7 +114,7 @@ class PanelGrip extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         dragStartBehavior: DragStartBehavior.down,
         onPanStart: panel?._start,
-        onPanUpdate: panel?._move,
+        onPanUpdate: (details) => panel?._moveTo(details.globalPosition),
         child: Padding(
           // Mit dem Finger braucht es mehr Fläche als den Strich.
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
